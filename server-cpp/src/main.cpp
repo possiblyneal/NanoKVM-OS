@@ -130,10 +130,15 @@ void restart_after_monitor_fit()
 	release->set_value();
 }
 
+// Boot-lab stamp (#177 B1), never upstream: the first static constructor to run in this executable (priority 101,
+// ahead of every default-priority one), so "exec constructor" marks the end of loading and relocation.
+__attribute__((constructor(101))) void stamp_first_constructor() { nkos::stamp::mark("exec constructor"); }
+
 } // namespace
 
 int main(int argc, char **argv)
 {
+	nkos::stamp::mark("main entry");
 	// The SMB reader is this binary started again with --nanokvm-smb-reader: it runs before anything else.
 	if (int code = nkos::storage::run_smb_helper_if_requested(argc, argv); code >= 0) return code;
 	program_arguments = argv;
