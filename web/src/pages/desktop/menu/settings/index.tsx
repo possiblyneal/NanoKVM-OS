@@ -47,7 +47,8 @@ import {
   UsbIcon,
   UserRoundIcon,
   VideoIcon,
-  WifiIcon
+  WifiIcon,
+  WrenchIcon
 } from 'lucide-react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
@@ -57,8 +58,8 @@ import { getVirtualDevice } from '@/api/virtual-device.ts';
 import { getBluetoothState } from '@/api/vm.ts';
 import { releasePointerMenuFocus } from '@/lib/menu-focus.ts';
 import { retryableLazy } from '@/lib/retryable-lazy.ts';
+import { agentChatOpenAtom } from '@/jotai/agent.ts';
 import { keyboardLockAtom } from '@/jotai/keyboard.ts';
-import { picoclawChatOpenAtom } from '@/jotai/picoclaw.ts';
 import { settingsRequestAtom, submenuOpenCountAtom } from '@/jotai/settings.ts';
 import { updateNoticeAtom } from '@/jotai/updates.ts';
 import { useResponsiveDevice } from '@/hooks/useResponsiveDevice.ts';
@@ -93,11 +94,14 @@ const Account = lazyPage(() => import('./account').then((module) => ({ default: 
 const Appearance = lazyPage(() =>
   import('./appearance').then((module) => ({ default: module.Appearance }))
 );
-const PicoclawSettingsPage = lazyPage(() =>
-  import('./ai/picoclaw.tsx').then((module) => ({ default: module.PicoclawSettingsPage }))
+const AgentSettingsPage = lazyPage(() =>
+  import('./ai/agent.tsx').then((module) => ({ default: module.AgentSettingsPage }))
 );
 const ScreenTextSettingsPage = lazyPage(() =>
   import('./ai/screen-text.tsx').then((module) => ({ default: module.ScreenTextSettingsPage }))
+);
+const AIToolsSettingsPage = lazyPage(() =>
+  import('./ai/tools.tsx').then((module) => ({ default: module.AIToolsSettingsPage }))
 );
 const Dashboard = lazyPage(() =>
   import('./dashboard').then((module) => ({ default: module.Dashboard }))
@@ -223,6 +227,7 @@ const menuIcons: Record<string, ReactNode> = {
   stamp: <StampIcon size={16} />,
   stethoscope: <StethoscopeIcon size={16} />,
   usb: <UsbIcon size={16} />,
+  wrench: <WrenchIcon size={16} />,
   user: <UserRoundIcon size={16} />,
   video: <VideoIcon size={16} />,
   vpn: <GlobeLockIcon size={16} />,
@@ -267,8 +272,8 @@ export type SettingsPageHost = {
   onTab: (tab: string) => void;
   // to the overview
   onClose: () => void;
-  // to the remote screen, where the chat lives
-  onOpenScreen: () => void;
+  // to the chat's own page
+  onOpenChat: () => void;
   // The address names a page this account or this device does not have.
   onUnavailable: () => void;
   // A page is at work (an installation, a connection) and must stay: the
@@ -385,7 +390,7 @@ export const Settings = ({
     const group = page?.tab !== undefined ? settingsGroupOf(currentTab) : undefined;
     return new Set(group ? [group] : []);
   });
-  const setPicoclawOpen = useSetAtom(picoclawChatOpenAtom);
+  const setAgentOpen = useSetAtom(agentChatOpenAtom);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
 
   const setKeyboardLock = useSetAtom(keyboardLockAtom);
@@ -435,8 +440,9 @@ export const Settings = ({
         'system-diagnostics': <Diagnostics />,
         ai: null,
         'ai-screen-text': <ScreenTextSettingsPage />,
-        'ai-picoclaw': <PicoclawSettingsPage onOpenChat={openChat} />,
+        'ai-agent': <AgentSettingsPage onOpenChat={openChat} />,
         'ai-mcp': <MCP />,
+        'ai-tools': <AIToolsSettingsPage />,
         software: null,
         'software-packages': <Software />
       }
@@ -617,15 +623,15 @@ export const Settings = ({
     setSubmenuOpenCount((count) => Math.max(0, count - 1));
   }
 
-  // The chat is part of the remote screen.
+  // As a page the settings lead to the chat's own page; the dialog is over
+  // the remote screen, where the chat is a panel.
   function openChat() {
     if (page) {
-      setPicoclawOpen(true);
-      page.onOpenScreen();
+      page.onOpenChat();
       return;
     }
     closeModal();
-    setPicoclawOpen(true);
+    setAgentOpen(true);
   }
 
   function tabTitle(id: string) {

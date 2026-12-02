@@ -97,13 +97,13 @@ add_executable(NanoKVM-Server
   src/ai/files.cpp
   src/ai/keys.cpp
   src/ai/mcp.cpp
+  src/ai/tools.cpp
   src/ai/mcp_manage.cpp
   src/ai/capture.cpp
   src/ai/control_routes.cpp
-  src/ai/picoclaw.cpp
-  src/ai/picoclaw_config.cpp
-  src/ai/picoclaw_sessions.cpp
-  src/ai/picoclaw_install.cpp
+  src/ai/agent.cpp
+  src/ai/agent_acp.cpp
+  src/ai/agent_store.cpp
   src/ai/routes.cpp
   src/common/log.cpp
   src/common/loop.cpp
@@ -175,6 +175,7 @@ add_executable(NanoKVM-Server
   ${CMAKE_BINARY_DIR}/generated/notify_messages.inc
   src/system/live_status.cpp
   src/system/time_settings.cpp
+  src/system/serial_exchange.cpp
   src/system/serial_terminal.cpp
   src/system/serial_console.cpp
   src/system/terminal.cpp
