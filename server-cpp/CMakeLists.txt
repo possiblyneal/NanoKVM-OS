@@ -26,6 +26,7 @@ set(CMAKE_SKIP_BUILD_RPATH ON)
 set(LWS_ROOT "" CACHE PATH "libwebsockets install prefix")
 set(OPENSSL_ROOT "" CACHE PATH "OpenSSL build or install prefix")
 set(GLAZE_ROOT "" CACHE PATH "glaze source tree")
+set(MULTIPART_ROOT "" CACHE PATH "multipart-parser-c source directory")
 set(RYML_HEADER "" CACHE FILEPATH "rapidyaml single header")
 set(KVM_INCLUDE "" CACHE PATH "kvm_vision.h directory")
 set(KVM_LIB_DIR "" CACHE PATH "libkvm.so directory")
@@ -37,7 +38,7 @@ set(LDC_ROOT "" CACHE PATH "libdatachannel install (include/rtc, lib/*.a)")
 set(CURL_LIB "" CACHE FILEPATH "the image's libcurl.so.4")
 set(LIVE555_SRC "" CACHE PATH "live555 source tree (liveMedia/, groupsock/, UsageEnvironment/, BasicUsageEnvironment/)")
 
-foreach(v LWS_ROOT OPENSSL_ROOT GLAZE_ROOT RYML_HEADER KVM_INCLUDE KVM_LIB_DIR TURBOJPEG_ROOT SPNG_SRC ZLIB_ROOT CURL_INCLUDE CURL_LIB LDC_ROOT LIVE555_SRC)
+foreach(v LWS_ROOT OPENSSL_ROOT GLAZE_ROOT RYML_HEADER MULTIPART_ROOT KVM_INCLUDE KVM_LIB_DIR TURBOJPEG_ROOT SPNG_SRC ZLIB_ROOT CURL_INCLUDE CURL_LIB LDC_ROOT LIVE555_SRC)
   if(NOT ${v})
     message(FATAL_ERROR "${v} is not set")
   endif()
@@ -58,6 +59,12 @@ target_compile_definitions(live555 PRIVATE SOCKLEN_T=socklen_t NO_OPENSSL=1 _LAR
 target_compile_definitions(live555 PUBLIC NO_OPENSSL=1)
 set_target_properties(live555 PROPERTIES CXX_STANDARD 20 POSITION_INDEPENDENT_CODE ON)
 target_compile_options(live555 PRIVATE -w)
+# Three live555 files each define their own enum MPEGParseState with different values. The whole program is
+# optimized as one, where that is one type defined three ways: two of them get names of their own.
+set_source_files_properties(${LIVE555_SRC}/liveMedia/MPEG4VideoStreamFramer.cpp
+  PROPERTIES COMPILE_DEFINITIONS MPEGParseState=MPEG4ParseState)
+set_source_files_properties(${LIVE555_SRC}/liveMedia/MPEG1or2Demux.cpp
+  PROPERTIES COMPILE_DEFINITIONS MPEGParseState=MPEGDemuxParseState)
 
 # The single header is included under a fixed name.
 configure_file(${RYML_HEADER} ${CMAKE_BINARY_DIR}/third_party/ryml_all.hpp COPYONLY)
@@ -100,7 +107,11 @@ add_executable(NanoKVM-Server
   src/ai/routes.cpp
   src/common/log.cpp
   src/common/loop.cpp
+  src/common/fs.cpp
+  src/common/oserr.cpp
+  src/common/path.cpp
   src/common/process.cpp
+  src/common/text.cpp
   src/common/tz.cpp
   src/common/image.cpp
   src/common/http_client.cpp
@@ -118,13 +129,16 @@ add_executable(NanoKVM-Server
   src/config/config.cpp
   src/config/config_tls.cpp
   src/http/server.cpp
+  src/http/multipart.cpp
   src/http/upload.cpp
+  ${MULTIPART_ROOT}/multipart_parser.c
   src/http/router.cpp
   src/http/static_files.cpp
   src/input/control.cpp
   src/input/hid.cpp
   src/input/jiggler.cpp
   src/input/keyboard_routes.cpp
+  src/input/media_keys.cpp
   src/input/region.cpp
   src/input/ws.cpp
   src/input/attention.cpp
@@ -149,6 +163,7 @@ add_executable(NanoKVM-Server
   src/system/logs.cpp
   src/system/notify.cpp
   src/notify/gostd.cpp
+  src/notify/mail.cpp
   src/notify/json.cpp
   src/notify/model.cpp
   src/notify/channels.cpp
@@ -188,14 +203,13 @@ add_executable(NanoKVM-Server
   src/recovery/engine.cpp
   src/recovery/filesystem.cpp
   src/recovery/routes.cpp
-  src/recovery/yaml_v3.cpp
+  src/recovery/yaml_edit.cpp
   src/system/cli.cpp
   src/system/tls_x509.cpp
   src/system/tls.cpp
   src/system/ssh_keys.cpp
   src/usb/composition.cpp
   src/usb/gadget.cpp
-  src/usb/gojson_read.cpp
   src/usb/gotext.cpp
   src/usb/requests.cpp
   src/usb/remote_access.cpp
@@ -272,6 +286,7 @@ add_executable(NanoKVM-Server
 )
 
 target_include_directories(NanoKVM-Server PRIVATE
+  ${MULTIPART_ROOT}
   src
   ${CMAKE_BINARY_DIR}/generated
   ${CMAKE_BINARY_DIR}/third_party
@@ -323,9 +338,9 @@ target_compile_options(nkos-apply-updates PRIVATE -Wall -Wextra -Wno-missing-fie
 target_link_options(nkos-apply-updates PRIVATE -static-libstdc++ -static-libgcc)
 
 # nkos-usb-internet: USB internet sharing for S30usbnet and its watcher (no libkvm, no lws).
-add_executable(nkos-usb-internet tools/nkos-usb-internet.cpp src/usb/usbinternet.cpp src/usb/gojson_read.cpp
-  src/usb/gotext.cpp src/config/yaml.cpp src/common/process.cpp)
-target_include_directories(nkos-usb-internet PRIVATE src ${CMAKE_BINARY_DIR}/third_party)
+add_executable(nkos-usb-internet tools/nkos-usb-internet.cpp src/usb/usbinternet.cpp
+  src/usb/gotext.cpp src/config/yaml.cpp src/common/fs.cpp src/common/oserr.cpp src/common/process.cpp src/common/text.cpp)
+target_include_directories(nkos-usb-internet PRIVATE src ${CMAKE_BINARY_DIR}/third_party ${GLAZE_ROOT}/include)
 target_compile_options(nkos-usb-internet PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_options(nkos-usb-internet PRIVATE -static-libstdc++ -static-libgcc)
 
@@ -334,7 +349,11 @@ target_link_options(nkos-usb-internet PRIVATE -static-libstdc++ -static-libgcc)
 add_executable(nkos-update
   src/nkos_update/main.cpp
   src/common/log.cpp
+  src/common/fs.cpp
+  src/common/oserr.cpp
+  src/common/path.cpp
   src/common/process.cpp
+  src/common/text.cpp
   src/config/yaml.cpp
   src/osupdate/apkrun.cpp
   src/osupdate/godecode.cpp
@@ -345,16 +364,16 @@ add_executable(nkos-update
   src/recovery/archive.cpp
   src/recovery/engine.cpp
   src/recovery/filesystem.cpp
-  src/recovery/yaml_v3.cpp
+  src/recovery/yaml_edit.cpp
 )
-target_include_directories(nkos-update PRIVATE src ${CMAKE_BINARY_DIR}/third_party ${OPENSSL_ROOT}/include)
+target_include_directories(nkos-update PRIVATE src ${GLAZE_ROOT}/include ${CMAKE_BINARY_DIR}/third_party ${OPENSSL_ROOT}/include)
 target_compile_options(nkos-update PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_options(nkos-update PRIVATE -static-libstdc++ -static-libgcc)
 target_link_libraries(nkos-update PRIVATE ${OPENSSL_ROOT}/libcrypto.so pthread)
 # nkos-standby, the RAM helper of network standby (src/standby/helper.cpp). Fully static: the server's preparation
 # refuses a helper with a program interpreter, and it runs from the RAM root after the SD card is released. OpenSSL
 # for its HTTPS listener; nothing of the server's other libraries.
-add_executable(nkos-standby src/standby/helper.cpp src/standby/core.cpp src/storage/go.cpp)
+add_executable(nkos-standby src/standby/helper.cpp src/standby/core.cpp src/storage/go.cpp src/common/fs.cpp src/common/oserr.cpp src/common/path.cpp src/common/text.cpp)
 target_include_directories(nkos-standby PRIVATE src ${OPENSSL_ROOT}/include)
 target_compile_options(nkos-standby PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_options(nkos-standby PRIVATE -static)

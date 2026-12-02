@@ -5,6 +5,8 @@
 // interfaces as net.Interfaces lists them, external commands as os/exec runs them (stdout only unless combined),
 // request binding as Gin does it (encoding/json or the form) and the API's JSON answers as gin writes them.
 
+#include "common/oserr.hpp"
+#include "common/text.hpp"
 #include "http/router.hpp"
 
 #include <array>
@@ -20,22 +22,18 @@ namespace nkos::network {
 
 // --- strings --------------------------------------------------------------------------------------------------------
 
-bool is_space_rune(char32_t r);
-// strings.Fields and strings.TrimSpace: Unicode white space, invalid UTF-8 is not space.
-std::vector<std::string> fields(std::string_view s);
-std::string trim_space(std::string_view s);
+// strings.Fields and strings.TrimSpace: Unicode white space, invalid UTF-8 is not space (common/text.hpp).
+using text::fields;
+using text::trim_space;
 std::string trim_right(std::string_view s, std::string_view cutset);
 std::string trim_left(std::string_view s, std::string_view cutset);
 std::string trim_chars(std::string_view s, std::string_view cutset);
 // strings.Split (sep not empty).
 std::vector<std::string> split(std::string_view s, std::string_view sep);
 std::string join(const std::vector<std::string> &parts, std::string_view sep);
-bool valid_utf8(std::string_view s);
-std::size_t rune_count(std::string_view s);
+using text::valid_utf8;
+using text::rune_count;
 std::string hex_encode(std::string_view s);
-// strconv.Quote (fmt's %q): Go escapes for quotes, backslashes, control characters, invalid UTF-8 and the
-// non-printable code points it is most likely to meet.
-std::string go_quote(std::string_view s);
 // hex.DecodeString: even length, hex digits of either case.
 std::optional<std::string> hex_decode(std::string_view s);
 // strconv.Atoi: optional sign, decimal digits, int64 range; nullopt on error.
@@ -58,7 +56,7 @@ struct Error {
 };
 Error make_error(std::string text);
 Error wrap(const std::string &prefix, const Error &err);  // fmt.Errorf("prefix: %w", err)
-std::string errno_text(int code);                        // syscall.Errno.Error()
+using oserr::errno_text;
 Error path_error(const char *op, const std::string &path, int code);
 Error join_errors(const std::vector<Error> &errs);       // errors.Join
 

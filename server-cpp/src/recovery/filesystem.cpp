@@ -4,7 +4,9 @@
 
 #include "recovery/internal.hpp"
 
-#include "osupdate/goerr.hpp"
+#include "common/oserr.hpp"
+#include "common/path.hpp"
+
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -23,7 +25,7 @@ namespace nkos::recovery {
 
 namespace {
 
-using goerr::errno_text;
+using oserr::errno_text;
 
 constexpr int dir_flags = O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW;
 
@@ -50,7 +52,7 @@ struct PathErr {
 // the way when create is set.
 int parent(const std::string &root, const std::string &name, bool create, std::string &base, PathErr &perr)
 {
-	if (name.empty() || go_clean(name) != name || name[0] == '/' || name.rfind("../", 0) == 0) {
+	if (name.empty() || path::clean(name) != name || name[0] == '/' || name.rfind("../", 0) == 0) {
 		perr.text = "unsafe relative path";
 		return -1;
 	}
@@ -108,31 +110,6 @@ bool read_all(int fd, std::size_t limit, std::string &data, int &err)
 
 } // namespace
 
-// path.Clean for slash-separated paths.
-std::string go_clean(const std::string &p)
-{
-	if (p.empty()) return ".";
-	bool rooted = p[0] == '/';
-	std::vector<std::string> out;
-	std::size_t i = 0;
-	while (i < p.size()) {
-		auto slash = p.find('/', i);
-		std::string part = p.substr(i, slash == std::string::npos ? std::string::npos : slash - i);
-		i = slash == std::string::npos ? p.size() : slash + 1;
-		if (part.empty() || part == ".") continue;
-		if (part == "..") {
-			if (!out.empty() && out.back() != "..") out.pop_back();
-			else if (!rooted) out.push_back("..");
-			continue;
-		}
-		out.push_back(part);
-	}
-	std::string r = rooted ? "/" : "";
-	for (std::size_t k = 0; k < out.size(); k++) r += (k ? "/" : "") + out[k];
-	if (r.empty()) return ".";
-	return r;
-}
-
 std::optional<File> read(const std::string &root, const std::string &name, std::size_t limit, Error &error)
 {
 	error.clear();
@@ -153,15 +130,15 @@ std::optional<File> read(const std::string &root, const std::string &name, std::
 			return std::nullopt;
 		}
 		std::string dest(target, static_cast<std::size_t>(size));
-		if (dest.empty() || dest[0] != '/') dest = go_clean("/etc/" + dest);
-		dest = go_clean(dest);
+		if (dest.empty() || dest[0] != '/') dest = path::clean("/etc/" + dest);
+		dest = path::clean(dest);
 		if (dest.rfind("/usr/share/zoneinfo/", 0) != 0) {
 			error = "unsafe time zone link";
 			return std::nullopt;
 		}
 		Fd r(::open(root.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC));
 		if (r.fd < 0) {
-			error = goerr::path_error("open", root, errno);
+			error = oserr::path_error("open", root, errno);
 			return std::nullopt;
 		}
 		std::string rel = dest.substr(1);
@@ -171,7 +148,7 @@ std::optional<File> read(const std::string &root, const std::string &name, std::
 		int f = static_cast<int>(::syscall(SYS_openat2, r.fd, rel.c_str(), &how, sizeof how));
 		if (f < 0) {
 			int e = errno;
-			error = e == EXDEV ? "openat " + rel + ": path escapes from parent" : goerr::path_error("openat", rel, e);
+			error = e == EXDEV ? "openat " + rel + ": path escapes from parent" : oserr::path_error("openat", rel, e);
 			return std::nullopt;
 		}
 		Fd file(f);
@@ -191,7 +168,7 @@ std::optional<File> read(const std::string &root, const std::string &name, std::
 	Fd file(n);
 	struct stat st{};
 	if (::fstat(file.fd, &st) != 0) {
-		error = goerr::path_error("stat", base, errno);
+		error = oserr::path_error("stat", base, errno);
 		return std::nullopt;
 	}
 	if (!S_ISREG(st.st_mode) || static_cast<std::size_t>(st.st_size) > limit) {
@@ -201,7 +178,7 @@ std::optional<File> read(const std::string &root, const std::string &name, std::
 	std::string data;
 	int err = 0;
 	if (!read_all(file.fd, limit, data, err)) {
-		error = goerr::path_error("read", base, err);
+		error = oserr::path_error("read", base, err);
 		return std::nullopt;
 	}
 	if (data.size() > limit) {
@@ -251,7 +228,7 @@ Error write(const std::string &root, const std::string &name, const File *value)
 		ssize_t w = ::write(n, data.data() + off, data.size() - off);
 		if (w < 0 && errno == EINTR) continue;
 		if (w < 0) {
-			err = goerr::path_error("write", tmp, errno);
+			err = oserr::path_error("write", tmp, errno);
 			break;
 		}
 		off += static_cast<std::size_t>(w);
@@ -260,10 +237,10 @@ Error write(const std::string &root, const std::string &name, const File *value)
 		struct statfs fs{};
 		if (::fstatfs(n, &fs) != 0) err = errno_text(errno);
 		// VFAT stores no Unix modes; its mount permissions apply to /boot.
-		else if (fs.f_type != MSDOS_SUPER_MAGIC && ::fchmod(n, value->mode) != 0) err = goerr::path_error("chmod", tmp, errno);
+		else if (fs.f_type != MSDOS_SUPER_MAGIC && ::fchmod(n, value->mode) != 0) err = oserr::path_error("chmod", tmp, errno);
 	}
-	if (err.empty() && ::fsync(n) != 0) err = goerr::path_error("sync", tmp, errno);
-	if (::close(n) != 0 && err.empty()) err = goerr::path_error("close", tmp, errno);
+	if (err.empty() && ::fsync(n) != 0) err = oserr::path_error("sync", tmp, errno);
+	if (::close(n) != 0 && err.empty()) err = oserr::path_error("close", tmp, errno);
 	if (err.empty() && ::renameat(dir.fd, tmp.c_str(), dir.fd, base.c_str()) != 0) err = errno_text(errno);
 	if (err.empty() && ::fsync(dir.fd) != 0) err = errno_text(errno);
 	::unlinkat(dir.fd, tmp.c_str(), 0);

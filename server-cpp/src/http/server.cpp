@@ -3,6 +3,7 @@
 #include "common/log.hpp"
 #include "common/loop.hpp"
 #include "http/websocket.hpp"
+#include "common/nkos_stamp.hpp"
 
 #include <libwebsockets.h>
 #include <openssl/err.h>
@@ -140,6 +141,7 @@ void drop_upgrade(Pss *pss)
 
 int write_ws(lws *wsi, WebSocket &ws)
 {
+	ws.handler_->drained(ws);
 	// Messages queued before close() still go out first (the probe's instance message); the handler is not asked.
 	if (ws.closing_ && ws.queue_.empty()) {
 		lws_close_reason(wsi, static_cast<lws_close_status>(ws.close_code_),
@@ -157,16 +159,19 @@ int write_ws(lws *wsi, WebSocket &ws)
 		return 0;
 	}
 	std::optional<Message> m;
+	bool from_handler = false;
 	if (!ws.queue_.empty()) {
 		m = std::move(ws.queue_.front());
 		ws.queue_.pop_front();
 	} else {
 		m = ws.handler_->next(ws);
+		from_handler = true;
 		if (ws.closing_) return write_ws(wsi, ws);
 	}
 	if (!m) return 0;
 	if (lws_write(wsi, m->storage->data() + m->offset, m->size, m->binary ? LWS_WRITE_BINARY : LWS_WRITE_TEXT) < 0)
 		return -1;
+	if (from_handler) ws.handler_->written(ws, lws_partial_buffered(wsi) != 0);
 	if (!ws.queue_.empty() || ws.closing_ || ws.ping_due_ || ws.handler_->ready(ws)) lws_callback_on_writable(wsi);
 	return 0;
 }
@@ -195,6 +200,10 @@ Watched *watched_of(lws *wsi)
 
 // The open requests by id, for complete(): a pending request is answered while its connection exists.
 std::map<std::uint64_t, std::pair<lws *, Session *>> open_requests;
+
+// How long a request without a body may wait for an answer given later. The longest such handler is the developer
+// archive: its collector may run 90 s, then the snapshot and the packing follow.
+constexpr int pending_answer_secs = 180;
 std::uint64_t next_id = 1;
 
 void forget(Pss *pss)
@@ -560,7 +569,18 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 			}
 		}
 		handle(wsi, s, *vd);
-		if (s.response.pending) return 0;
+		if (s.response.pending) {
+			// libwebsockets arms its content timer (timeout_secs) on the request once this callback returns, and
+			// closes a request that is still unanswered then. A request without a body gets a longer one here,
+			// after the callback. It is not cleared: an HTTP/2 connection counts as busy only while one of its
+			// streams has a timer, and would otherwise be closed as idle while the answer is being prepared.
+			loop::post([id = s.request.id] {
+				auto it = open_requests.find(id);
+				if (it != open_requests.end() && it->second.second->response.pending)
+					lws_set_timeout(it->second.first, PENDING_TIMEOUT_HTTP_CONTENT, pending_answer_secs);
+			});
+			return 0;
+		}
 		return respond(wsi, s);
 	}
 	case LWS_CALLBACK_EVENT_WAIT_CANCELLED:
@@ -687,10 +707,13 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 		if (pss->session->fd >= 0) return write_file(wsi, *pss->session);
 		if (auto stream = pss->session->response.stream) {
 			if (!stream->queue_.empty()) {
-				// In 16 KB writes (an HTTP/2 frame's default maximum) within the peer's window, as many as the
-				// connection takes in this callback.
+				// In 16 KB writes (an HTTP/2 frame's default maximum) within the peer's window. A part (an MJPEG
+				// picture) goes out whole while the socket takes it: the kernel reports a TCP socket writable only
+				// below tcp_notsent_lowat (16 KB here), so asking before every write sent 16 KB per turn of the
+				// event loop. The next part waits until the socket is writable, so no stale part piles up there.
 				constexpr std::size_t chunk = 16384;
 				unsigned char buf[LWS_PRE + chunk];
+				bool more = true;
 				do {
 					const std::string &data = stream->queue_.front();
 					std::size_t n = std::min(chunk, data.size() - stream->front_sent_);
@@ -701,11 +724,17 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 					if (lws_write(wsi, buf + LWS_PRE, n, LWS_WRITE_HTTP) != static_cast<int>(n)) return -1;
 					stream->front_sent_ += n;
 					stream->written_ += n;
-					if (stream->front_sent_ == data.size()) {
+					bool whole = stream->front_sent_ == data.size();
+					if (whole) {
 						stream->queue_.pop_front();
 						stream->front_sent_ = 0;
 					}
-				} while (!stream->queue_.empty() && !lws_send_pipe_choked(wsi));
+					if (stream->queue_.empty() || lws_partial_buffered(wsi) ||
+					    lws_partial_buffered(lws_get_network_wsi(wsi)))
+						more = false;
+					else if (whole)
+						more = !lws_send_pipe_choked(wsi);
+				} while (more);
 				if (!stream->queue_.empty() || stream->ended_) lws_callback_on_writable(wsi);
 				return 0;
 			}
@@ -1041,7 +1070,8 @@ int run(const config::Config &config, const Router &router, std::function<void()
 {
 	lws_set_log_level(LLL_ERR | LLL_WARN, nullptr);
 	lws_context_creation_info info{};
-	info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_EXPLICIT_VHOSTS;
+	info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_EXPLICIT_VHOSTS |
+	               LWS_SERVER_OPTION_DISABLE_OS_CA_CERTS;
 	info.port = CONTEXT_PORT_NO_LISTEN;
 	context = lws_create_context(&info);
 	if (!context) {
@@ -1049,6 +1079,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 		return 1;
 	}
 	loop::attach(context);
+	nkos::stamp::lap("lws_context");
 	std::signal(SIGTERM, on_signal);
 	std::signal(SIGINT, on_signal);
 	std::signal(SIGPIPE, SIG_IGN);
@@ -1074,7 +1105,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 		v.iface = iface;
 		v.protocols = protocols;
 		v.user = &serve;
-		v.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;
+		v.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_DISABLE_OS_CA_CERTS;
 		v.ssl_cert_filepath = cert.crt.c_str();
 		v.ssl_private_key_filepath = cert.key.c_str();
 		v.alpn = "h2,http/1.1";
@@ -1089,6 +1120,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 			return 1;
 		}
 		log::info("HTTPS listening on port {}", config.port.https);
+		nkos::stamp::lap("https_vhost");
 	}
 	lws_context_creation_info h{};
 	h.vhost_name = "http";
@@ -1119,6 +1151,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 		}
 	}
 
+	nkos::stamp::lap("http_vhost");
 	if (on_ready) on_ready();
 	while (!stopping)
 		if (lws_service(context, 0) < 0) break;

@@ -3,6 +3,7 @@
 #include "api/multipart.hpp"
 #include "api/request.hpp"
 #include "auth/session.hpp"
+#include "common/fs.hpp"
 #include "common/gojson.hpp"
 #include "common/log.hpp"
 #include "common/loop.hpp"
@@ -47,26 +48,16 @@ std::string sync_dir(const std::string &dir)
 	return err;
 }
 
-// os.MkdirAll.
-std::string mkdir_all(const std::string &dir, mode_t mode)
-{
-	struct stat st{};
-	if (::stat(dir.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? "" : path_error("mkdir", dir, ENOTDIR);
-	std::string parent = dir_of(dir);
-	if (parent != dir && parent != "/" && parent != ".")
-		if (auto e = mkdir_all(parent, mode); !e.empty()) return e;
-	if (::mkdir(dir.c_str(), mode) != 0 && errno != EEXIST) return path_error("mkdir", dir, errno);
-	return "";
-}
+using fs::mkdir_all;
 
 bool after(Instant t, std::int64_t unix) { return t.sec > unix || (t.sec == unix && t.nsec > 0); }
 
 std::string ensure_generated(const std::string &crt, const std::string &key, Instant at)
 {
-	if (auto pair = load_x509_key_pair(crt, key)) {
+	if (auto pair = load_certificate_pair(crt, key)) {
 		// A pair made while the clock still stood in 1970 expired long ago: browsers refuse it with a date error.
-		if (!after(at, pair->leaf.not_after)) return "";
-		log::warn("the generated HTTPS certificate expired on {}; generating a new one", format_date(pair->leaf.not_after));
+		if (!after(at, pair->pair.leaf.not_after)) return "";
+		log::warn("the generated HTTPS certificate expired on {}; generating a new one", format_date(pair->pair.leaf.not_after));
 		// Without the old certificate, a power cut while the new pair is written leaves the state of an
 		// interrupted first boot, repaired at the next start.
 		if (::unlink(crt.c_str()) != 0) return path_error("remove", crt, errno);
@@ -186,7 +177,7 @@ std::string status_json(const config::TlsSettings &conf, Env &e)
 	Instant at = now();
 	if (auto pair = load_certificate_pair(cert.crt, cert.key)) {
 		certificate = describe(pair->pair, at);
-		certificate_fp = fingerprint(pair->pair);
+		certificate_fp = pair->pair.fingerprint;
 	} else {
 		error = pair.error();
 	}
@@ -195,7 +186,7 @@ std::string status_json(const config::TlsSettings &conf, Env &e)
 		Served s = e.store->current();
 		if (s.pair) {
 			served = describe(s.pair->pair, at);
-			served_fp = fingerprint(s.pair->pair);
+			served_fp = s.pair->pair.fingerprint;
 		}
 		if (!s.fallback.empty() && error.empty()) error = s.fallback;
 		// The configured pair is not the served one: a reload (or a restart) is due, or the generated pair stands
@@ -231,11 +222,9 @@ void answer_later(http::Request &req, http::Response &res, std::function<Answer(
 // The served pair goes to the listener on the loop thread; the worker waits for it.
 bool serve_on_loop(const Parsed &pair)
 {
-	auto key = serving_key_pem(pair.pair.key);
-	if (!key) return false;
 	auto done = std::make_shared<std::promise<bool>>();
 	auto result = done->get_future();
-	loop::post([done, cert = pair.cert_out, key = *key] { done->set_value(http::serve_certificate(cert, key)); });
+	loop::post([done, cert = pair.cert_out, key = pair.key_out] { done->set_value(http::serve_certificate(cert, key)); });
 	return result.wait_for(std::chrono::seconds(10)) == std::future_status::ready && result.get();
 }
 
@@ -326,7 +315,7 @@ Store &server_certificate()
 std::string ensure_server_certificate(const std::string &crt, const std::string &key, const Paths &paths, Instant at)
 {
 	if (crt == paths.default_crt && key == paths.default_key) return ensure_generated(crt, key, at);
-	if (!load_x509_key_pair(crt, key)) return "custom TLS certificate is missing or invalid";
+	if (!load_certificate_pair(crt, key)) return "custom TLS certificate is missing or invalid";
 	return "";
 }
 
@@ -491,8 +480,7 @@ void start()
 	if (serve_pending) {
 		serve_pending = false;
 		Served s = store.current();
-		auto key = s.pair ? serving_key_pem(s.pair->pair.key) : std::nullopt;
-		if (!key || !http::serve_certificate(s.pair->cert_out, *key))
+		if (!s.pair || !http::serve_certificate(s.pair->cert_out, s.pair->key_out))
 			log::error("the HTTPS listener cannot use the certificate {}; the generated certificate is served", s.crt);
 	}
 	store.serve = serve_on_loop;

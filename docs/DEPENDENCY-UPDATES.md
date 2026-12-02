@@ -33,12 +33,17 @@ The frontend and script CI suites remain mandatory. RustDesk has a host `cargo t
 
 `Upstream dependency watch` runs daily at 05:23 UTC and supports manual dispatch. It reads pins from repository files without executing downloaded package code. It reports:
 
-- **Every entry in `platform/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, curl), Node, pnpm and Alpine minirootfs.
+- **Every entry in `platform/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, live555, curl), Node, pnpm and Alpine minirootfs.
 - **All direct frontend dependencies**, including dev dependencies and npm aliases, against registry `latest`, independently of cooldown or whether Dependabot can produce a lockfile update. Indirect frontend packages remain owned by Dependabot/security alerts. Unrecognized version ranges fail visibly instead of being skipped.
 - **Buildroot stable releases only**, including stable point releases. Selected recipes (binutils, musl, initramfs BusyBox, filesystem and host tools) follow that Buildroot release; master snapshots, release candidates and per-recipe development changes are not reported or proposed separately. GCC stable releases retain their independent check.
 - **All stock Alpine dependencies named in local APKBUILD `depends`/`makedepends`**, plus optional VPN packages and the core BusyBox and APK tools. Stable main/community availability is checked, for the optional VPN packages too. Installed device versions are not inspected.
 - **RustDesk stable protocol reference**, paired with the hbb_common submodule commit from that release (never hbb_common/main).
 - The vendor kernel reference.
+
+**musl:** the watch reports new musl releases. Alpine's patches in
+`platform/musl` (from aports `main/musl` of the Alpine branch) are followed
+by hand: a new Alpine musl revision means adding its patches
+(`firmware/alpine/packages/README.md`, "musl in place of Alpine's musl").
 
 **inih and miniz:** monitor published stable GitHub releases, resolving each
 release tag to its exact commit. Keep the existing post-release pins until a
@@ -111,7 +116,7 @@ There are two separate build inputs: Buildroot's BusyBox for the early-boot init
 3. Every explicitly selected Buildroot package has a monitored recipe or a declared feature relationship.
 4. Source-pin expressions resolve unambiguously; frontend dependency syntax is understood.
 
-The same contracts run in CI. Adding a new input without its monitor fails CI. New Python/Ruby/PHP/Maven manifest families also fail visibly until coverage is implemented.
+The same contracts run in CI (`Init scripts and tooling`) on every pull request and push to main. Adding a new input without its monitor fails CI. New Python/Ruby/PHP/Maven manifest families also fail visibly until coverage is implemented.
 
 This is comprehensive coverage of the declared inputs above, **not a claim to discover every upstream vulnerability or unversioned binary**. Transitive native recipes are maintained through Buildroot; the watcher does not independently audit every C library's upstream/CVEs. Vendor blobs follow their SDK source pins; local patches require review. Files that are not active manifests or build inputs are not tracked. Additions must be reflected in the coverage contracts.
 

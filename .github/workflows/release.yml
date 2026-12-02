@@ -81,7 +81,7 @@ env:
   OUT: /home/runner/nanokvm-out
   # The published repository: a package whose content is unchanged keeps its
   # version and file from there (scripts/package-versions.py).
-  NANOKVM_PREVIOUS: https://dormancygrace.github.io/NanoKVM-OS/alpine/v3.24/riscv64
+  NANOKVM_PREVIOUS: https://dormancygrace.github.io/NanoKVM-OS/stable/alpine/v3.24/riscv64
   # The release keys, under their names in firmware/alpine/keys.
   EC_KEY_NAME: nkos-release-ec-b8e89b66
 
@@ -143,7 +143,7 @@ jobs:
           . firmware/alpine/release.env
           channel=${CHANNEL:-stable}
           if [ "$EVENT" != workflow_dispatch ]; then
-            case $NANOKVM_VERSION in *-beta.*) channel=beta ;; esac
+            case $NANOKVM_VERSION in *-beta|*-beta.*) channel=beta ;; esac
           fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           case $EVENT in
@@ -152,7 +152,7 @@ jobs:
               args=()
               [ "$PACKAGES_ONLY" != true ] || args+=(--packages-only)
               jq -s . "$RUNNER_TEMP/release-list" |
-                python3 scripts/next-release.py --pages --channel "${CHANNEL:-stable}" --kind "$KIND" --ref "$REF" "${args[@]}" > "$RUNNER_TEMP/next"
+                python3 scripts/next-release.py --pages --baseline "$NANOKVM_VERSION" --channel "${CHANNEL:-stable}" --kind "$KIND" --ref "$REF" "${args[@]}" > "$RUNNER_TEMP/next"
               cat "$RUNNER_TEMP/next" >> "$GITHUB_OUTPUT"
               echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
               [ "$KIND" = minor ] && echo draft=true >> "$GITHUB_OUTPUT" || echo draft=false >> "$GITHUB_OUTPUT"
@@ -166,6 +166,7 @@ jobs:
                 exit 0
               fi
               case "$GITHUB_REF_NAME" in
+                v4.*-beta*) echo 'v4 publishes stable updates to the legacy channel only' >&2; exit 1 ;;
                 v4.*) branch=v4 ;;
                 v5.*) branch=main ;;
                 *) echo "Expected a 4.x or 5.x OS tag" >&2; exit 1 ;;
@@ -187,7 +188,7 @@ jobs:
               case "$BASE_REF" in v4|release/[0-9]*.[0-9]*) ;; *) BASE_REF=main ;; esac
               gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' > "$RUNNER_TEMP/release-list"
               jq -s . "$RUNNER_TEMP/release-list" |
-                python3 scripts/next-release.py --pages --channel "$channel" --kind patch --ref "$BASE_REF" > "$RUNNER_TEMP/next"
+                python3 scripts/next-release.py --pages --baseline "$NANOKVM_VERSION" --channel "$channel" --kind patch --ref "$BASE_REF" > "$RUNNER_TEMP/next"
               cat "$RUNNER_TEMP/next" >> "$GITHUB_OUTPUT"
               printf 'image=true\ndraft=true\npublish=false\n' >> "$GITHUB_OUTPUT" ;;
           esac
@@ -258,7 +259,7 @@ jobs:
           NANOKVM_CHANNEL: ${{ steps.version.outputs.channel }}
           # Compare with the newest tested set, including betas; package-versions.py
           # rebuilds every prerelease package when producing a stable release.
-          NANOKVM_PREVIOUS: https://dormancygrace.github.io/NanoKVM-OS/beta/alpine/v3.24/riscv64
+          NANOKVM_PREVIOUS: https://dormancygrace.github.io/NanoKVM-OS/testing/alpine/v3.24/riscv64
           NANOKVM_VERSION: ${{ steps.version.outputs.version }}
           NANOKVM_APK_VERSION: ${{ steps.version.outputs.apk_version }}
         run: |
@@ -298,9 +299,9 @@ jobs:
     environment: release
     permissions:
       contents: write
-      # Starts apk-repository.yml: a release created with this token
-      # triggers no workflow by itself.
-      actions: write
+      # Reads this run's artifacts (publish-release.sh, pages_store.py);
+      # apk-repository.yml starts from workflow_run.
+      actions: read
     env:
       NANOKVM_CHANNEL: ${{ needs.build.outputs.channel }}
       NANOKVM_VERSION: ${{ needs.build.outputs.version }}

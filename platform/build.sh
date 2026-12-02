@@ -122,7 +122,8 @@ release=7.3.6-nanokvm-os-r10
 kernel_timestamp='Mon Nov 23 00:00:00 UTC 2026'
 uboot_epoch=1788737047
 rtl8733bs_epoch=1788607804
-isa=$(python3 "$repo/scripts/nanokvm_cpu_profile.py" kernel)
+# The kernel's CPU flags, asked for where the kernel and its modules are built.
+kernel_isa() { python3 "$repo/scripts/nanokvm_cpu_profile.py" kernel; }
 boards=(detect alpha beta pcie lite)
 
 dl=$out/downloads
@@ -222,9 +223,22 @@ apply_patches() {
 
 # Fingerprint of everything the toolchain step builds from: the pinned
 # Buildroot archive, firmware/buildroot (source patches, defconfig, external
-# recipes, package patches, BusyBox configuration) and this step's recipe.
+# recipes, package patches, BusyBox configuration), the userspace flags of the
+# CPU profile with its name (recorded in the cpu-profile.json files of the
+# compiled outputs) and this step's recipe. The defconfig's BR2_TARGET_OPTIMIZATION,
+# which Buildroot builds its target packages with, must be those flags. The
+# other fields of the profile (kernel, server, TPU, OpenSSL, ...) do not reach
+# the toolchain, so changing them keeps it and its compiler cache namespace.
 toolchain_id() {
-    { lock buildroot; object_id "$repo/firmware/buildroot"; cat "$here/cpu-profile.json"; declare -f toolchain; } | sha256sum | cut -d' ' -f1
+    local flags defconfig
+    flags=$(python3 "$repo/scripts/nanokvm_cpu_profile.py" userspace)
+    defconfig=$(sed -n 's/^BR2_TARGET_OPTIMIZATION="\(.*\)"$/\1/p' "$repo/firmware/buildroot/configs/nanokvm_platform_defconfig")
+    [ "$defconfig" = "$flags" ] || {
+        echo "firmware/buildroot/configs/nanokvm_platform_defconfig: BR2_TARGET_OPTIMIZATION must be the userspace flags of platform/cpu-profile.json: $flags" >&2
+        return 1
+    }
+    { lock buildroot; object_id "$repo/firmware/buildroot"; echo "$flags"; python3 "$repo/scripts/nanokvm_cpu_profile.py" --name
+      declare -f toolchain; } | sha256sum | cut -d' ' -f1
 }
 
 toolchain_stale() {
@@ -282,7 +296,7 @@ toolchain() {
 kernel_make() {
     KBUILD_BUILD_USER=nanokvm KBUILD_BUILD_HOST=builder KBUILD_BUILD_VERSION=1 \
         KBUILD_BUILD_TIMESTAMP=$kernel_timestamp make -C "$ksrc" O="$kbuild" ARCH=riscv \
-        CROSS_COMPILE="$cross" CC="${cross}gcc" LOCALVERSION= "KCFLAGS=$isa" \
+        CROSS_COMPILE="$cross" CC="${cross}gcc" LOCALVERSION= "KCFLAGS=$(kernel_isa)" \
         PAHOLE=nkos-no-pahole RUSTC=nkos-no-rustc BINDGEN=nkos-no-bindgen "$@"
 }
 
@@ -387,7 +401,7 @@ modules() {
     build() {
         local dir=$1; shift
         (cd "$dir" && PWD=$dir make -C "$ksrc" O="$kbuild" ARCH=riscv CROSS_COMPILE="$cross" CC="${cross}gcc" \
-            "KCFLAGS=$isa $maps" M="$dir" "$@" -j"$jobs" modules)
+            "KCFLAGS=$(kernel_isa) $maps" M="$dir" "$@" -j"$jobs" modules)
     }
     # Not snsr_i2c: the HDMI receivers are driven from user space over /dev/i2c.
     for name in sys base cif vi vpss ive vcodec jpeg cvi_vc_drv dwa rgn; do
@@ -402,7 +416,7 @@ modules() {
     # Vendor diagnostics use __DATE__ and __TIME__.
     KBUILD_BUILD_USER=nanokvm KBUILD_BUILD_HOST=builder SOURCE_DATE_EPOCH=$rtl8733bs_epoch \
         make -C "$ksrc" O="$kbuild" ARCH=riscv CROSS_COMPILE="$cross" M="$m/rtl8733bs" \
-        "KCFLAGS=$isa -ffile-prefix-map=$ksrc=./linux -ffile-prefix-map=$kbuild=./linux-build -ffile-prefix-map=$m/rtl8733bs=./rtl8733bs" \
+        "KCFLAGS=$(kernel_isa) -ffile-prefix-map=$ksrc=./linux -ffile-prefix-map=$kbuild=./linux-build -ffile-prefix-map=$m/rtl8733bs=./rtl8733bs" \
         CONFIG_PLATFORM_I386_PC=n \
         'USER_EXTRA_CFLAGS=-DCONFIG_LITTLE_ENDIAN -DCONFIG_IOCTL_CFG80211 -DRTW_USE_CFG80211_STA_EVENT' \
         -j"$jobs" modules
@@ -654,11 +668,16 @@ tpu() {
     # The tpu profile: -O3 (the CPU part of a recognition: about 12 % less CPU than -O2, docs/COMPONENT-BUILD-PROFILES.md).
     local cpu_flags
     read -r -a cpu_flags <<< "$(python3 "$repo/scripts/nanokvm_cpu_profile.py" tpu)"
+    # Link-time optimization across the runtime and each program: 8 to 9 % smaller, the same speed.
+    cpu_flags+=("-flto=$jobs")
     cat > "$build/toolchain.cmake" <<EOF
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR riscv64)
 set(CMAKE_C_COMPILER ${cross}gcc)
 set(CMAKE_CXX_COMPILER ${cross}g++)
+# The static libraries hold compiler bytecode, which only the plugin-aware archiver indexes.
+set(CMAKE_AR ${cross}gcc-ar)
+set(CMAKE_RANLIB ${cross}gcc-ranlib)
 set(CMAKE_SYSROOT $("${cross}gcc" -print-sysroot))
 set(CMAKE_FIND_ROOT_PATH $inst)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
@@ -720,7 +739,7 @@ server() {
     local s=$out/server src=$out/server/src name file dep
     rm -rf "$s" "${img:?}/server"
     mkdir -p "$src" "$img/server"
-    for name in libwebsockets glaze rapidyaml libjpeg-turbo libspng live555 curl; do
+    for name in libwebsockets glaze rapidyaml libjpeg-turbo libspng live555 curl multipart-parser-c; do
         file=$(lock "$name" | awk '{ print $2 }')
         file=$dl/${file##*/}
         case $name in
@@ -896,6 +915,32 @@ tools() {
     missing=$(LC_ALL=C comm -23 "$repo/firmware/alpine/packages/nanokvm-zlib/zlib-1.3.2.symbols" "$t/zlib-ng/symbols")
     [ -z "$missing" ] || { echo "zlib-ng does not export these zlib 1.3.2 symbols:" $missing >&2; exit 1; }
     cp "$t/zlib-ng/LICENSE.md" "$img/tools/zlib-ng/"
+
+    # musl, the C library and dynamic linker of every dynamically linked program (nanokvm-musl replaces Alpine's
+    # musl): the release Alpine 3.24 ships with Alpine's patches (platform/musl/0001-0006), built as Alpine builds
+    # it (rv64gc, musl's own -O2 profile), plus memcpy, memmove, memset and memcmp for the C906 (0010; README).
+    local musl_archive musl_version
+    musl_archive=$(lock musl | awk '{ print $2 }')
+    musl_version=$(echo "${musl_archive##*/}" | sed -E 's/^musl-([0-9.]+)\.tar\.gz$/\1/')
+    rm -rf "$t/musl"
+    mkdir -p "$t/musl"
+    tar -xzf "$dl/${musl_archive##*/}" -C "$t/musl" --strip-components=1
+    apply_patches "$t/musl" "$here/musl"
+    echo "$musl_version" > "$t/musl/VERSION"
+    (cd "$t/musl" && CROSS_COMPILE="$cross" CC="${cross}gcc" \
+        CFLAGS="-march=rv64gc -mabi=lp64d -ffile-prefix-map=$t/musl=musl" \
+        LDFLAGS="-Wl,-soname,libc.musl-riscv64.so.1" ./configure --host=riscv64-linux-musl --prefix=/usr > /dev/null &&
+        make -j "$jobs" lib/libc.so > /dev/null)
+    mkdir -p "$img/tools/musl"
+    "${cross}strip" --strip-unneeded --remove-section=.comment --remove-section=.note \
+        -o "$img/tools/musl/ld-musl-riscv64.so.1" "$t/musl/lib/libc.so"
+    # nanokvm-musl provides so:libc.musl-riscv64.so.1: it must define every dynamic symbol of Alpine's musl
+    # (refresh the list, named after the release, with the pin).
+    "${cross}readelf" --dyn-syms -W "$img/tools/musl/ld-musl-riscv64.so.1" |
+        awk '$1 ~ /^[0-9]+:$/ && $7 != "UND" && $5 != "LOCAL" && NF >= 8 { print $8 }' | LC_ALL=C sort -u > "$t/musl/symbols"
+    missing=$(LC_ALL=C comm -23 "$repo/firmware/alpine/packages/nanokvm-musl/musl-1.2.6.symbols" "$t/musl/symbols")
+    [ -z "$missing" ] || { echo "musl does not export these symbols of Alpine's musl:" $missing >&2; exit 1; }
+    cp "$t/musl/COPYRIGHT" "$img/tools/musl/"
 
     # What the server step compiles and links against: OpenSSL's headers, its shared libraries for the server and
     # its static ones for nkos-standby, and zlib-ng. The working tree above is not kept by the component cache;
@@ -1165,14 +1210,14 @@ previous_file() {
             [ "$code" != 200 ] || return 0
             rm -f "$2"
             [ "$code" = 404 ] || { echo "$NANOKVM_PREVIOUS/$1: HTTP $code" >&2; exit 1; }
-            # The first channel-enabled build may precede beta Pages deployment.
-            # Only absence of the official beta manifest permits stable fallback;
+            # A new major can be built before its beta feed exists.
+            # Use only its own stable feed as fallback for the beta manifest;
             # network/server errors and missing APKs must still fail visibly.
             if [ "$1" = packages.json ]; then
                 case $NANOKVM_PREVIOUS in
-                    https://dormancygrace.github.io/NanoKVM-OS/beta/alpine/*)
-                        fallback=${NANOKVM_PREVIOUS/\/beta\/alpine\//\/alpine\/}
-                        echo "Beta manifest not published; reusing stable packages from $fallback" >&2
+                    https://dormancygrace.github.io/NanoKVM-OS/testing/alpine/*)
+                        fallback=${NANOKVM_PREVIOUS/\/testing\/alpine\//\/stable\/alpine\/}
+                        echo "Testing manifest not published; reusing stable packages from $fallback" >&2
                         NANOKVM_PREVIOUS=$fallback
                         previous_file "$1" "$2"
                         return $? ;;
@@ -1191,27 +1236,41 @@ previous_file() {
 # the packages.json of the previous release. Without it, or before the first
 # release with packages.json, build every package.
 package_versions() {
-    local v=$b/build/versions apkver dir=$b/build/repo/stock/recipes/riscv64 file sum baseline previous=()
+    local v=$b/build/versions apkver dir=$b/build/repo/stock/recipes/riscv64 file sum source feed baseline peer_feed= primary_manifest peer_manifest previous=()
     apkver=${NANOKVM_APK_VERSION:-$(sed -n 's/^NANOKVM_APK_VERSION=//p' "$repo/firmware/alpine/release.env")}
     mkdir -p "$v"
     if [ -n "${NANOKVM_PREVIOUS:-}" ] && previous_file packages.json "$v/previous.json"; then
+        primary_manifest=$v/previous.json
         case $NANOKVM_PREVIOUS in
-            https://dormancygrace.github.io/NanoKVM-OS/beta/alpine/*)
-                baseline=$("$host/python3" "$repo/scripts/package-versions.py" baseline --version "$apkver" --previous "$v/previous.json")
-                if [ "$baseline" = stable ]; then
-                    NANOKVM_PREVIOUS=${NANOKVM_PREVIOUS/\/beta\/alpine\//\/alpine\/}
-                    previous_file packages.json "$v/previous.json" || { echo "Missing stable package manifest" >&2; exit 1; }
+            https://dormancygrace.github.io/NanoKVM-OS/testing/alpine/*)
+                peer_feed=${NANOKVM_PREVIOUS/\/testing\/alpine\//\/stable\/alpine\/}
+                peer_manifest=$v/stable.json
+                baseline=$("$host/python3" "$repo/scripts/package-versions.py" baseline --version "$apkver" --previous "$primary_manifest")
+                if NANOKVM_PREVIOUS=$peer_feed previous_file packages.json "$peer_manifest"; then
+                    if [ "$baseline" = stable ]; then
+                        feed=$NANOKVM_PREVIOUS
+                        NANOKVM_PREVIOUS=$peer_feed
+                        peer_feed=$feed
+                        primary_manifest=$v/stable.json
+                        peer_manifest=$v/previous.json
+                    fi
+                    previous+=(--peer "$peer_manifest")
+                elif [ "$baseline" = stable ]; then
+                    echo "Missing stable package manifest" >&2
+                    exit 1
                 fi ;;
         esac
-        previous=(--previous "$v/previous.json")
+        previous+=(--previous "$primary_manifest")
     fi
     "$host/python3" "$repo/scripts/package-versions.py" select --payloads "$b/build/payloads" \
         --recipes "$repo/firmware/alpine/packages" --version "$apkver" "${previous[@]}" --output "$v"
     [ "${#previous[@]}" -gt 0 ] || return 0
     mkdir -p "$dir"
-    "$host/python3" "$repo/scripts/package-versions.py" reused --versions "$v/versions.json" --previous "$v/previous.json" > "$v/reused"
-    while read -r file sum; do
-        previous_file "$file" "$dir/$file" || { echo "$NANOKVM_PREVIOUS/$file is missing" >&2; exit 1; }
+    "$host/python3" "$repo/scripts/package-versions.py" reused --versions "$v/versions.json" "${previous[@]}" > "$v/reused"
+    while read -r file sum source; do
+        feed=$NANOKVM_PREVIOUS
+        if [ "$source" = peer ]; then feed=$peer_feed; fi
+        NANOKVM_PREVIOUS=$feed previous_file "$file" "$dir/$file" || { echo "$feed/$file is missing" >&2; exit 1; }
         echo "$sum  $dir/$file" | sha256sum -c --quiet || { echo "$file differs from packages.json" >&2; exit 1; }
     done < "$v/reused"
 }
@@ -1298,7 +1357,7 @@ rootfs() {
     # nanokvm-release, which does not depend on them: a device updated from a
     # release without them gets them from the server (base_packages in
     # server-cpp/src/osupdate/apkpkg.cpp, the same list).
-    BIND=$rel/apk:/mnt/nanokvm-apk in_chroot "$r" /sbin/apk --no-cache --preserve-env add nanokvm-release \
+    BIND=$rel/apk:/mnt/nanokvm-apk in_chroot "$r" /sbin/apk --no-cache --preserve-env add 'nanokvm-release>=5.0.0_alpha0' \
         lldpd lldpd-openrc net-snmp net-snmp-openrc nut nut-openrc openvpn
     # They are installed: the server does not install them again, so one the
     # user removes before its first check stays removed.
@@ -1316,8 +1375,8 @@ rootfs() {
     # GitHub Pages (nanokvm-keys moves older devices there), Alpine main and
     # Alpine community, where LLDP and UPS (lldpd, nut) come from.
     case ${NANOKVM_CHANNEL:-stable} in
-        stable) channel_path= ;;
-        beta) channel_path=beta/ ;;
+        stable) channel_path=stable/ ;;
+        beta) channel_path=testing/ ;;
         *) echo 'Unknown NanoKVM release channel' >&2; exit 1 ;;
     esac
     printf '%s\n' "https://dormancygrace.github.io/NanoKVM-OS/${channel_path}alpine/v3.24/riscv64/Packages.adb" https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
@@ -1344,6 +1403,10 @@ rootfs() {
     grep -qx 'P:nanokvm-openssl3' "$r/lib/apk/db/installed" &&
         ! grep -qxE 'P:(openssl|openssl3|libcrypto3|libssl3)' "$r/lib/apk/db/installed" || {
         echo "rootfs: OpenSSL is not exclusively nanokvm-openssl3's" >&2; exit 1; }
+    # nanokvm-musl replaces Alpine's musl; both installed would share the dynamic linker.
+    grep -qx 'P:nanokvm-musl' "$r/lib/apk/db/installed" && ! grep -qx 'P:musl' "$r/lib/apk/db/installed" &&
+        [ "$(readlink "$r/lib/libc.musl-riscv64.so.1")" = ld-musl-riscv64.so.1 ] || {
+        echo "rootfs: the C library is not nanokvm-musl's" >&2; exit 1; }
     # nanokvm-zlib replaces Alpine's zlib; both installed would share libz.so.1.
     ! grep -qx 'P:zlib' "$r/lib/apk/db/installed" && [ "$(readlink "$r/usr/lib/libz.so.1")" = libz.so.1.3.2.zlib-ng ] || {
         echo "rootfs: libz.so.1 is not nanokvm-zlib's" >&2; exit 1; }
@@ -1431,8 +1494,10 @@ source_archive() {
     git -C "$repo" rev-parse HEAD > "$stage/$name/SOURCE-COMMIT"
     cp "$here/README.md" "$stage/$name/README.md"
     (cd "$stage/$name" && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+    # xz -T0 writes the multithreaded format (blocks of 3 x the dictionary) on any number of CPUs, one included
+    # (XZ Utils 5.4 and later), so the archive has the same bytes everywhere; -T1 wrote a single block.
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git -C "$repo" log -1 --format=%ct)" \
-        -C "$stage" -cf - "$name" | "$host/xz" -T1 -6 > "$out/$name.tar.xz"
+        -C "$stage" -cf - "$name" | "$host/xz" -T0 -6 > "$out/$name.tar.xz"
     rm -rf "$stage"
     (cd "$out" && sha256sum "$name.tar.xz")
 }

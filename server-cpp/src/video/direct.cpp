@@ -2,12 +2,14 @@
 
 #include "auth/session.hpp"
 #include "common/log.hpp"
+#include "common/nkos_stamp.hpp"
 #include "http/websocket.hpp"
 #include "system/failsafe.hpp"
 #include "video/capture_status.hpp"
 #include "video/hdmi.hpp"
 #include "video/source.hpp"
 
+#include <libwebsockets.h>
 #include <openssl/rand.h>
 
 #include <algorithm>
@@ -384,11 +386,28 @@ struct Client : http::WsHandler {
 	int flow = 0;
 	bool probe = false;
 	bool joined = false;
+	// Boot-lab stamps of the first key frame message on this socket.
+	int stamp_fd = -1;
+	std::uint64_t stamp_base = 0;
+	std::size_t stamp_bytes = 0;
+	bool stamp_pending = false, stamp_done = false;
+
+	void stamp_handed()
+	{
+		stamp_pending = false;
+		std::uint64_t end = stamp::tcp_end(stamp_fd);
+		stamp::mark(std::format("key handed end={} bytes={}", end, stamp_bytes));
+		if (stamp_base) stamp::watch_tx(stamp_fd, stamp_base, end, stamp_bytes);
+	}
 
 	void opened(http::WebSocket &socket) override
 	{
 		ws = &socket;
 		ws->max_message = 64;
+		static std::atomic_flag once;
+		stamp::first(once, "direct opened");
+		stamp_fd = lws_get_socket_fd(socket.wsi_);
+		stamp_base = stamp::enable_tx(stamp_fd);
 		unsigned char m[5] = {instance_message};
 		std::memcpy(m + 1, &instance_id, 4);  // little endian on the target
 		ws->send(http::make_message(std::string_view(reinterpret_cast<char *>(m), 5)));
@@ -425,10 +444,25 @@ struct Client : http::WsHandler {
 	{
 		auto frame = queue.pop_for_write();
 		if (!frame) return std::nullopt;
+		if (frame->key() && !stamp_done) {
+			stamp_done = stamp_pending = true;
+			stamp_bytes = frame->frame.size + 9;
+		}
 		return http::Message{frame->frame.storage, frame->frame.offset - 9, frame->frame.size + 9, true};
 	}
 
 	bool ready(http::WebSocket &) override { return queue.writable(); }
+
+	void written(http::WebSocket &socket, bool buffered) override
+	{
+		if (!stamp_pending) return;
+		if (!buffered) stamp_handed();
+		else lws_callback_on_writable(socket.wsi_);
+	}
+	void drained(http::WebSocket &) override
+	{
+		if (stamp_pending) stamp_handed();
+	}
 
 	void closed(http::WebSocket &socket) override
 	{
@@ -460,6 +494,8 @@ std::optional<std::string> Streamer::add(Client *client, Codec codec)
 	if (clients_.empty()) {
 		if (auto error = subscribe(this, codec)) return error->message;
 		codec_ = codec;
+		static std::atomic_flag once;
+		stamp::first(once, "direct subscribed");
 	}
 	clients_.insert(client);
 	hdmi::set_viewers("direct", static_cast<int>(clients_.size()));
@@ -489,6 +525,9 @@ void Streamer::frame(const Frame &frame)
 	}
 	capture_status::update("direct", frame.result);
 	if (frame.result < 0 || frame.size == 0) return;
+	static std::atomic_flag first_frame, first_key;
+	stamp::first(first_frame, "first frame");
+	if (frame.key()) stamp::first(first_key, "first key frame");
 	Outbound out{frame};
 	unsigned char *header = frame.data() - 9;
 	header[0] = frame.key() ? 1 : 0;
@@ -513,6 +552,8 @@ void add_routes(http::Router &router)
 {
 	router.ws("/api/stream/video/direct",
 	          auth::guarded_ws([](http::Request &req, http::Response &res) -> std::shared_ptr<http::WsHandler> {
+		          static std::atomic_flag once;
+		          stamp::first(once, "direct request");
 		          if (!system::failsafe::require_video(res)) return nullptr;
 		          Codec codec = default_codec;
 		          std::string name = req.query_value("codec");

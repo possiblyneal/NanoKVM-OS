@@ -1,5 +1,6 @@
 // NanoKVM-Server: the NanoKVM web server, in C++. Same files, API and behaviour as the Go server it replaces.
 
+#include "common/nkos_stamp.hpp"
 #include "auth/routes.hpp"
 #include "osupdate/apkpkg.hpp"
 #include "osupdate/routes.hpp"
@@ -129,25 +130,34 @@ void restart_after_monitor_fit()
 	release->set_value();
 }
 
+// Boot-lab stamp (#177 B1), never upstream: the first static constructor to run in this executable (priority 101,
+// ahead of every default-priority one), so "exec constructor" marks the end of loading and relocation.
+__attribute__((constructor(101))) void stamp_first_constructor() { nkos::stamp::mark("exec constructor"); }
+
 } // namespace
 
 int main(int argc, char **argv)
 {
+	nkos::stamp::mark("main entry");
 	// The SMB reader is this binary started again with --nanokvm-smb-reader: it runs before anything else.
 	if (int code = nkos::storage::run_smb_helper_if_requested(argc, argv); code >= 0) return code;
 	program_arguments = argv;
 	using namespace nkos;
 	// totp-reset USER, factory-reset: command-line modes that exit.
 	if (int status = system::run_cli(argc, argv); status >= 0) return status;
+	stamp::mark("server main");
+	stamp::lap("main");
 	// Ahead of the other services while it starts (every thread created later inherits it).
 	system::startpriority::raise();
 	const config::Config &conf = config::load();
+	stamp::lap("config");
 	log::set_level(conf.logger.level);
 	system::logs::init();
 	system::logs::capture_native_stderr();
 
 	// The internal token the AI helpers use on the loopback paths.
 	if (!ai::ensure_internal_token()) return 1;
+	stamp::lap("ai_token");
 	http::Router router;
 	// main.go: without authentication, the origin protections come first.
 	if (conf.authentication == "disable") auth::add_unauthenticated_protections(router);
@@ -258,26 +268,37 @@ int main(int argc, char **argv)
 	bmc::notify_login_attempts_limited = notify::login_attempts_limited;
 	bmc::notify_login_succeeded = notify::login_succeeded;
 	bmc::add_routes(router);
+	stamp::lap("routes");
 	// The daemon's sockets and the USB preset RustDesk switches to (router/rustdesk.go: NewBridge, NewService).
 	rustdesk::set_bridge(rustdesk::make_bridge());
 	rustdesk::set_usb_hooks({usb::enable_remote_access_usb, usb::ensure_remote_access_usb, usb::restore_usb_after_remote_access});
 	rustdesk::add_routes(router);
+	stamp::lap("rustdesk_routes");
 
 	// The capture starts before the listeners, as the Go server's main does.
 	// Video recovery after repeated crashes: the server runs without video.
 	bool recovering = system::failsafe::init();
+	stamp::lap("failsafe");
 	system::apply_saved_cpu_frequency();
+	stamp::lap("cpufreq");
 	// main.go initialize: the IPv6 policy and the udhcpc hooks, before the capture starts.
 	network::initialize_ipv6();
+	stamp::lap("ipv6");
 	network::ensure_dhcp_integration();
+	stamp::lap("dhcp");
 	if (!recovering) {
 		system::failsafe::video_phase("initializing");
 		if (!video::vision::init()) log::error("video capture is unavailable");
 		else video::watermark::apply_at_start();
+		stamp::lap("vision");
+		stamp::mark("capture initialized");
 	}
 	network::publish_discovery();
+	stamp::lap("discovery");
 	osupdate::start();
+	stamp::lap("osupdate");
 	extensions::start();
+	stamp::lap("extensions");
 	// The plain-HTTP listener answers the ACME HTTP-01 challenge itself; everything else goes to HTTPS.
 	http::on_plain_http([](const http::Request &req, http::Response &res) {
 		if (ai::plain_http(req, res)) return true;
@@ -286,19 +307,29 @@ int main(int argc, char **argv)
 		return true;
 	});
 	apkpkg::start();
+	stamp::lap("apkpkg");
 	system::journal::record_start();
+	stamp::lap("journal");
 	storage::cleanup_at_start();
+	stamp::lap("storage_cleanup");
 	storage::start_downloads();
+	stamp::lap("downloads");
 	// router/network.go: a change left on trial is undone, and the gateway check runs, before the listeners.
 	network::restore_pending_trial();
+	stamp::lap("trial");
 	network::start_gateway_check();
+	stamp::lap("gateway");
 	rustdesk::start();
+	stamp::lap("rustdesk");
 	// main.go: PrepareServerCertificate before the HTTPS listener; a pair that cannot be prepared ends the start.
 	if (auto e = system::tls::prepare(conf)) {
 		log::error("prepare HTTPS certificate: {}", *e);
 		return 2;
 	}
+	stamp::lap("tls_prepare");
 	int status = http::run(conf, router, [] {
+		stamp::mark("server run");
+		stamp::lap("on_ready");
 		system::tls::start();
 		video::hdmi::start();
 		// StartNotifyWatch: the host's power LED and the HDMI signal while capture runs.
@@ -324,6 +355,9 @@ int main(int argc, char **argv)
 		system::logs::start();
 		system::scripts::start_autostart();
 		// nanokvm-app waits for this: the server accepts connections.
+		stamp::mark("listener bound");
+		stamp::lap("listener");
+		stamp::report_laps();
 		if (!std::ofstream("/run/nanokvm/listening")) log::error("cannot mark the server listening");
 	}, [] {
 		// Still on the loop: peers close before the capture they read is released.

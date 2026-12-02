@@ -2,6 +2,7 @@
 
 #include "api/multipart.hpp"
 #include "common/process.hpp"
+#include "common/text.hpp"
 #include "extensions/gopath.hpp"
 #include "network/util.hpp"
 #include "osupdate/godecode.hpp"
@@ -28,7 +29,7 @@ using network::trim_space;
 constexpr std::size_t max_line = 255;
 constexpr std::size_t max_profile = 256 * 1024;
 
-bool is_space(char32_t r) { return network::is_space_rune(r); }
+bool is_space(char32_t r) { return text::is_space(r); }
 
 bool contains_any(std::string_view s, std::string_view chars) { return s.find_first_of(chars) != std::string_view::npos; }
 
@@ -226,7 +227,7 @@ bool normalize(const std::string &data, const std::map<std::string, std::string>
 				return line_error(number + 1, "unsupported DNS option");
 		}
 		std::string encoded = key;
-		for (const auto &a : args) encoded += " " + go_quote(a);
+		for (const auto &a : args) encoded += " " + text::quote(a);
 		output.push_back(encoded);
 	}
 	bool needs_auth = result.needs_auth;

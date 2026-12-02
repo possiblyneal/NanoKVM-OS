@@ -11,8 +11,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # One group per pull request: a newer push replaces its run. Each main run has its own group, so no main
+  # commit loses its result: a shared group would still replace a pending main run with the next one.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # What a pull request touches, so the jobs it cannot affect are skipped
@@ -55,7 +57,7 @@ jobs:
             echo "rustdesk=$(changed '^addons/rustdesk/')"
             echo "assembly=$(changed '^firmware/(cpu/go-crypto-c906|crypto/openssl-c906)/|^addons/rustdesk/src/(poly1305|salsa20)_c906[.]S$|^platform/kernel/[0-9]+-crypto-')"
             echo "openssl=$(changed '^firmware/crypto/openssl-c906/|^platform/sources[.]lock$|^tests/test-openssl-source[.]py$')"
-            echo "signing=$(changed '^firmware/alpine/(packages/|release[.]env$)|^scripts/(build-alpine-packages|check-ec-key)[.]sh$|^tests/test-ecdsa-packages[.]py$')"
+            echo "signing=$(changed '^firmware/alpine/(packages/|release[.]env$)|^scripts/(build-alpine-packages|check-ec-key)[.]sh$|^scripts/package-versions[.]py$|^platform/sources[.]lock$|^tests/test-ecdsa-packages[.]py$')"
             echo "safe_update=$(changed '^firmware/alpine/safe-update/')"
             echo "server=$(changed '^server-cpp/|^platform/sources[.]lock$')"
           } | tee -a "$GITHUB_OUTPUT"
@@ -84,7 +86,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Host toolchain
         run: |
-          apt-get update
+          update_index() {
+            apt-get -o APT::Update::Error-Mode=any -o Acquire::http::Timeout=10 update
+          }
+          if ! update_index; then
+            # GitHub-hosted runners can lose the route to Ubuntu's default package servers.
+            sed -i -E 's#://(archive|security)[.]ubuntu[.]com/#://azure.archive.ubuntu.com/#g' /etc/apt/sources.list.d/ubuntu.sources
+            update_index
+          fi
           apt-get install -y --no-install-recommends g++ cmake ninja-build patch libssl-dev libcrypt-dev curl ca-certificates openssl openssh-client
       - run: bash server-cpp/tests/run.sh "$RUNNER_TEMP/server-tests"
 
@@ -98,8 +107,6 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v7
-      - name: Node runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libatomic1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
@@ -130,10 +137,18 @@ jobs:
             case "$f" in *.patch) continue ;; esac
             [ -f "$f" ] || continue
             if head -n1 "$f" | grep -qE '^#!.*(/|env )(ba|da)?sh( |$)'; then
-              printf '%s\0' "$f"
+              printf '%s\0' "$f" >> "$RUNNER_TEMP/shell-scripts"
+            elif head -n1 "$f" | grep -qE '^#!/sbin/openrc-run( |$)'; then
+              printf '%s\0' "$f" >> "$RUNNER_TEMP/openrc-scripts"
             fi
-          done > "$RUNNER_TEMP/shell-scripts"
+          done
           xargs -0 shellcheck -S error < "$RUNNER_TEMP/shell-scripts"
+          # OpenRC runs init scripts with /bin/sh; shellcheck does not know the openrc-run shebang.
+          xargs -0 -r shellcheck -s sh -S error < "$RUNNER_TEMP/openrc-scripts"
+      # Always: it reads inputs from all over the repository (manifests, the Buildroot defconfig) and takes
+      # a fraction of a second.
+      - name: Every upstream input has a monitor (offline)
+        run: python3 scripts/check-upstream.py --inventory > /dev/null
       - name: Python syntax
         run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
       - name: Generated OLED font is up to date
@@ -144,6 +159,18 @@ jobs:
       # Check C906 .4byte/WORD encodings against GNU as/objdump for XTheadVector.
       # The GHASH generator also runs its output against a bit-serial GHASH, the
       # vector Poly1305 generator against a big-integer Poly1305.
+      - name: Refresh the cross-toolchain package index
+        if: needs.changes.outputs.assembly == 'true' || needs.changes.outputs.openssl == 'true'
+        env:
+          CHECK_OPENSSL: ${{ needs.changes.outputs.openssl }}
+        run: |
+          # Prefer the main archive for large packages when reachable. Keep the runner's mirrors as fallbacks.
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [ "$CHECK_OPENSSL" = true ] && [ -f "$mirrors" ] &&
+             curl -fsS --max-time 8 -o /dev/null https://archive.ubuntu.com/ubuntu/dists/noble/InRelease; then
+            printf 'https://archive.ubuntu.com/ubuntu/\tpriority:0\n' | sudo tee -a "$mirrors" >/dev/null
+          fi
+          sudo apt-get -o APT::Update::Error-Mode=any -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
       - name: Generated C906 assembly is up to date
         if: needs.changes.outputs.assembly == 'true'
         run: |
@@ -167,10 +194,6 @@ jobs:
       - name: OpenSSL pinned patches and C906 SHA-256/GHASH arithmetic
         if: needs.changes.outputs.openssl == 'true'
         run: |
-          # The Azure mirror can stall on the large cross-toolchain packages.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|://azure[.]archive[.]ubuntu[.]com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
-          fi
           sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 install -y gcc-riscv64-linux-gnu qemu-user
           python3 tests/test-openssl-source.py
       - name: Independent add-on repository index
@@ -184,7 +207,7 @@ jobs:
       - name: Script tests
         run: |
           set -e
-          for t in tests/test-apk-resign.py tests/test-release-build-tar.py firmware/services/test_serial_bridge.py; do
+          for t in tests/test-component-revisions.py tests/test-apk-resign.py tests/test-release-build-tar.py firmware/services/test_serial_bridge.py; do
             echo "::group::$t"; python3 "$t"; echo "::endgroup::"
           done
 

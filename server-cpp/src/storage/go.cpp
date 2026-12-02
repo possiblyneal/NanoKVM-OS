@@ -2,6 +2,8 @@
 
 #include "storage/go.hpp"
 
+#include "common/fs.hpp"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <charconv>
@@ -16,292 +18,11 @@
 
 namespace nkos::storage::go {
 
-namespace {
-
-// The messages of Go's syscall package (zerrors_linux_riscv64.go).
-struct ErrnoText {
-	int code;
-	const char *text;
-};
-constexpr ErrnoText errno_texts[] = {
-	{1, "operation not permitted"},
-	{2, "no such file or directory"},
-	{3, "no such process"},
-	{4, "interrupted system call"},
-	{5, "input/output error"},
-	{6, "no such device or address"},
-	{7, "argument list too long"},
-	{8, "exec format error"},
-	{9, "bad file descriptor"},
-	{10, "no child processes"},
-	{11, "resource temporarily unavailable"},
-	{12, "cannot allocate memory"},
-	{13, "permission denied"},
-	{14, "bad address"},
-	{15, "block device required"},
-	{16, "device or resource busy"},
-	{17, "file exists"},
-	{18, "invalid cross-device link"},
-	{19, "no such device"},
-	{20, "not a directory"},
-	{21, "is a directory"},
-	{22, "invalid argument"},
-	{23, "too many open files in system"},
-	{24, "too many open files"},
-	{25, "inappropriate ioctl for device"},
-	{26, "text file busy"},
-	{27, "file too large"},
-	{28, "no space left on device"},
-	{29, "illegal seek"},
-	{30, "read-only file system"},
-	{31, "too many links"},
-	{32, "broken pipe"},
-	{33, "numerical argument out of domain"},
-	{34, "numerical result out of range"},
-	{35, "resource deadlock avoided"},
-	{36, "file name too long"},
-	{37, "no locks available"},
-	{38, "function not implemented"},
-	{39, "directory not empty"},
-	{40, "too many levels of symbolic links"},
-	{42, "no message of desired type"},
-	{43, "identifier removed"},
-	{44, "channel number out of range"},
-	{45, "level 2 not synchronized"},
-	{46, "level 3 halted"},
-	{47, "level 3 reset"},
-	{48, "link number out of range"},
-	{49, "protocol driver not attached"},
-	{50, "no CSI structure available"},
-	{51, "level 2 halted"},
-	{52, "invalid exchange"},
-	{53, "invalid request descriptor"},
-	{54, "exchange full"},
-	{55, "no anode"},
-	{56, "invalid request code"},
-	{57, "invalid slot"},
-	{59, "bad font file format"},
-	{60, "device not a stream"},
-	{61, "no data available"},
-	{62, "timer expired"},
-	{63, "out of streams resources"},
-	{64, "machine is not on the network"},
-	{65, "package not installed"},
-	{66, "object is remote"},
-	{67, "link has been severed"},
-	{68, "advertise error"},
-	{69, "srmount error"},
-	{70, "communication error on send"},
-	{71, "protocol error"},
-	{72, "multihop attempted"},
-	{73, "RFS specific error"},
-	{74, "bad message"},
-	{75, "value too large for defined data type"},
-	{76, "name not unique on network"},
-	{77, "file descriptor in bad state"},
-	{78, "remote address changed"},
-	{79, "can not access a needed shared library"},
-	{80, "accessing a corrupted shared library"},
-	{81, ".lib section in a.out corrupted"},
-	{82, "attempting to link in too many shared libraries"},
-	{83, "cannot exec a shared library directly"},
-	{84, "invalid or incomplete multibyte or wide character"},
-	{85, "interrupted system call should be restarted"},
-	{86, "streams pipe error"},
-	{87, "too many users"},
-	{88, "socket operation on non-socket"},
-	{89, "destination address required"},
-	{90, "message too long"},
-	{91, "protocol wrong type for socket"},
-	{92, "protocol not available"},
-	{93, "protocol not supported"},
-	{94, "socket type not supported"},
-	{95, "operation not supported"},
-	{96, "protocol family not supported"},
-	{97, "address family not supported by protocol"},
-	{98, "address already in use"},
-	{99, "cannot assign requested address"},
-	{100, "network is down"},
-	{101, "network is unreachable"},
-	{102, "network dropped connection on reset"},
-	{103, "software caused connection abort"},
-	{104, "connection reset by peer"},
-	{105, "no buffer space available"},
-	{106, "transport endpoint is already connected"},
-	{107, "transport endpoint is not connected"},
-	{108, "cannot send after transport endpoint shutdown"},
-	{109, "too many references: cannot splice"},
-	{110, "connection timed out"},
-	{111, "connection refused"},
-	{112, "host is down"},
-	{113, "no route to host"},
-	{114, "operation already in progress"},
-	{115, "operation now in progress"},
-	{116, "stale file handle"},
-	{117, "structure needs cleaning"},
-	{118, "not a XENIX named type file"},
-	{119, "no XENIX semaphores available"},
-	{120, "is a named type file"},
-	{121, "remote I/O error"},
-	{122, "disk quota exceeded"},
-	{123, "no medium found"},
-	{124, "wrong medium type"},
-	{125, "operation canceled"},
-	{126, "required key not available"},
-	{127, "key has expired"},
-	{128, "key has been revoked"},
-	{129, "key was rejected by service"},
-	{130, "owner died"},
-	{131, "state not recoverable"},
-	{132, "operation not possible due to RF-kill"},
-	{133, "memory page has hardware error"},
-};
-
-} // namespace
-
-std::string errno_text(int err)
-{
-	for (const auto &e : errno_texts)
-		if (e.code == err) return e.text;
-	return "errno " + std::to_string(err);
-}
-
-std::string path_error(std::string_view op, std::string_view path, int err)
-{
-	std::string out(op);
-	out += ' ';
-	out += path;
-	out += ": ";
-	out += errno_text(err);
-	return out;
-}
-
-std::string exit_text(int exit_code, int signal)
-{
-	if (signal == 0) return "exit status " + std::to_string(exit_code);
-	// Go's signal names (syscall's signal table) for the signals a command meets here.
-	switch (signal) {
-	case SIGKILL: return "signal: killed";
-	case SIGTERM: return "signal: terminated";
-	case SIGINT: return "signal: interrupt";
-	case SIGHUP: return "signal: hangup";
-	case SIGQUIT: return "signal: quit";
-	case SIGABRT: return "signal: aborted";
-	case SIGSEGV: return "signal: segmentation fault";
-	case SIGBUS: return "signal: bus error";
-	case SIGPIPE: return "signal: broken pipe";
-	case SIGILL: return "signal: illegal instruction";
-	case SIGFPE: return "signal: floating point exception";
-	default: return "signal: signal " + std::to_string(signal);
-	}
-}
-
-std::string clean(std::string_view path)
-{
-	if (path.empty()) return ".";
-	bool rooted = path[0] == '/';
-	std::size_t n = path.size();
-	std::string out;
-	std::size_t r = 0, dotdot = 0;
-	if (rooted) {
-		out += '/';
-		r = dotdot = 1;
-	}
-	while (r < n) {
-		if (path[r] == '/') {
-			r++;
-		} else if (path[r] == '.' && (r + 1 == n || path[r + 1] == '/')) {
-			r++;
-		} else if (path[r] == '.' && path[r + 1] == '.' && (r + 2 == n || path[r + 2] == '/')) {
-			r += 2;
-			if (out.size() > dotdot) {
-				// Back to the slash before the last element, which goes too.
-				std::size_t w = out.size() - 1;
-				while (w > dotdot && out[w] != '/') w--;
-				out.resize(w);
-			} else if (!rooted) {
-				if (!out.empty()) out += '/';
-				out += "..";
-				dotdot = out.size();
-			}
-		} else {
-			if ((rooted && out.size() != 1) || (!rooted && !out.empty())) out += '/';
-			for (; r < n && path[r] != '/'; r++) out += path[r];
-		}
-	}
-	return out.empty() ? "." : out;
-}
-
-std::string base(std::string_view path)
-{
-	if (path.empty()) return ".";
-	while (!path.empty() && path.back() == '/') path.remove_suffix(1);
-	auto slash = path.rfind('/');
-	if (slash != std::string_view::npos) path = path.substr(slash + 1);
-	return path.empty() ? "/" : std::string(path);
-}
-
-std::string dir(std::string_view path)
-{
-	auto slash = path.rfind('/');
-	return clean(slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash + 1));
-}
-
-std::string ext(std::string_view path)
-{
-	for (std::size_t i = path.size(); i-- > 0 && path[i] != '/';)
-		if (path[i] == '.') return std::string(path.substr(i));
-	return {};
-}
-
-std::string join(std::string_view a, std::string_view b)
-{
-	if (a.empty()) return b.empty() ? std::string() : clean(b);
-	if (b.empty()) return clean(a);
-	return clean(std::string(a) + "/" + std::string(b));
-}
-
-namespace {
-
-// utf8.DecodeRuneInString: the rune and its length; (U+FFFD, 1) for an invalid sequence.
-std::pair<char32_t, std::size_t> decode(std::string_view s, std::size_t i)
-{
-	auto b = [&](std::size_t k) { return static_cast<unsigned char>(s[i + k]); };
-	unsigned char c = b(0);
-	if (c < 0x80) return {c, 1};
-	std::size_t left = s.size() - i;
-	auto cont = [&](std::size_t k, unsigned lo = 0x80, unsigned hi = 0xbf) { return k < left && b(k) >= lo && b(k) <= hi; };
-	if (c >= 0xc2 && c <= 0xdf) {
-		if (cont(1)) return {static_cast<char32_t>((c & 0x1f) << 6 | (b(1) & 0x3f)), 2};
-	} else if (c >= 0xe0 && c <= 0xef) {
-		unsigned lo = c == 0xe0 ? 0xa0 : 0x80, hi = c == 0xed ? 0x9f : 0xbf;
-		if (cont(1, lo, hi) && cont(2)) return {static_cast<char32_t>((c & 0x0f) << 12 | (b(1) & 0x3f) << 6 | (b(2) & 0x3f)), 3};
-	} else if (c >= 0xf0 && c <= 0xf4) {
-		unsigned lo = c == 0xf0 ? 0x90 : 0x80, hi = c == 0xf4 ? 0x8f : 0xbf;
-		if (cont(1, lo, hi) && cont(2) && cont(3))
-			return {static_cast<char32_t>((c & 0x07) << 18 | (b(1) & 0x3f) << 12 | (b(2) & 0x3f) << 6 | (b(3) & 0x3f)), 4};
-	}
-	return {0xfffd, 1};
-}
-
-
-} // namespace
-
-bool valid_utf8(std::string_view s)
-{
-	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode(s, i);
-		if (r == 0xfffd && n == 1 && static_cast<unsigned char>(s[i]) >= 0x80) return false;
-		i += n;
-	}
-	return true;
-}
-
 std::u32string runes(std::string_view s)
 {
 	std::u32string out;
 	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode(s, i);
+		auto [r, n] = text::decode_rune(s, i);
 		out += r;
 		i += n;
 	}
@@ -309,17 +30,6 @@ std::u32string runes(std::string_view s)
 }
 
 bool is_control(char32_t r) { return r < 0x20 || (r >= 0x7f && r <= 0x9f); }
-
-bool is_space(char32_t r)
-{
-	switch (r) {
-	case '\t': case '\n': case '\v': case '\f': case '\r': case ' ': case 0x85: case 0xa0:
-	case 0x1680: case 0x2028: case 0x2029: case 0x202f: case 0x205f: case 0x3000:
-		return true;
-	default:
-		return r >= 0x2000 && r <= 0x200a;
-	}
-}
 
 void remove_all(const std::string &path)
 {
@@ -344,51 +54,6 @@ std::size_t utf16_length(std::string_view s)
 	std::size_t n = 0;
 	for (char32_t r : runes(s)) n += r >= 0x10000 ? 2 : 1;
 	return n;
-}
-
-std::string trim_space(std::string_view s)
-{
-	std::size_t start = 0;
-	while (start < s.size()) {
-		auto [r, n] = decode(s, start);
-		if (!is_space(r)) break;
-		start += n;
-	}
-	std::size_t end = s.size();
-	while (end > start) {
-		// The last rune: back to its first byte.
-		std::size_t at = end - 1;
-		while (at > start && (static_cast<unsigned char>(s[at]) & 0xc0) == 0x80 && end - at < 4) at--;
-		auto [r, n] = decode(s, at);
-		if (at + n != end) {
-			// Not a whole rune ending here: an invalid byte, which is no space.
-			break;
-		}
-		if (!is_space(r)) break;
-		end = at;
-	}
-	return std::string(s.substr(start, end - start));
-}
-
-std::vector<std::string> fields(std::string_view s)
-{
-	std::vector<std::string> out;
-	std::string cur;
-	bool in = false;
-	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode(s, i);
-		if (is_space(r)) {
-			if (in) out.push_back(std::move(cur));
-			cur.clear();
-			in = false;
-		} else {
-			cur.append(s.substr(i, n));
-			in = true;
-		}
-		i += n;
-	}
-	if (in) out.push_back(std::move(cur));
-	return out;
 }
 
 namespace {
@@ -427,7 +92,7 @@ std::string to_lower(std::string_view s)
 	std::string out;
 	out.reserve(s.size());
 	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode(s, i);
+		auto [r, n] = text::decode_rune(s, i);
 		if (r >= 'A' && r <= 'Z') out += static_cast<char>(r + 32);
 		else if (r == 0x212a) out += 'k';
 		else if (r == 0x130) out += 'i';
@@ -464,23 +129,9 @@ Error rename(const std::string &from, const std::string &to)
 
 Error read_file(const std::string &path, std::string &data)
 {
-	data.clear();
-	int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return Error::path("open", path, errno);
-	char buf[8192];
-	for (;;) {
-		ssize_t n = ::read(fd, buf, sizeof buf);
-		if (n < 0 && errno == EINTR) continue;
-		if (n < 0) {
-			int e = errno;
-			::close(fd);
-			return Error::path("read", path, e);
-		}
-		if (n == 0) break;
-		data.append(buf, static_cast<std::size_t>(n));
-	}
-	::close(fd);
-	return {};
+	const char *op = nullptr;
+	int e = fs::read_file(path, data, &op);
+	return e ? Error::path(op, path, e) : Error{};
 }
 
 Error write_file(const std::string &path, std::string_view data, unsigned mode)

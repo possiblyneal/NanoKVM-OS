@@ -5,6 +5,10 @@
 # deps/usrsctp, deps/plog filled in), libjpeg-turbo/, libspng/, live555/, curl/. The environment gives the rest:
 #   CROSS     the toolchain prefix (.../riscv64-buildroot-linux-musl-)
 #   CFLAGS    the server CPU profile (scripts/nanokvm_cpu_profile.py server: -O3)
+#             Link-time optimization and the recorded execution profile (profile/README.md) are added here,
+#             for the server and its static libraries alike.
+#   PGO       unset: optimize with the recorded profile; "generate": the instrumented server that records one;
+#             "none": no profile
 #   OPENSSL   the nanokvm-openssl build (include/, libssl.so, libcrypto.so)
 #   ZLIB      the zlib-ng build of the tools step (zlib.h, libz.so)
 #   NATIVE    the native capture libraries (libkvm.so, libkvm_mmf.so)
@@ -18,15 +22,78 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out/deps"
 out=$(realpath "$out")
 deps=$out/deps
+# Every tree the compiler reads is reached through OUTPUT/tree, and relpath-cc.sh turns the paths below OUTPUT on
+# a compiler command line into relative ones. The compiler then sees no directory of this build or of the
+# toolchain: the same sources give the same server wherever they and the toolchain lie, and the recorded execution
+# profile (profile/), which names a static function by a hash of its source file's path, fits every build.
+tree=$out/tree
+mkdir -p "$tree"
+ln -sfn "$src" "$tree/src"
+ln -sfn "$here" "$tree/server-cpp"
+ln -sfn "$(realpath "$here/../support/additional/kvm/include")" "$tree/kvm-include"
+ln -sfn "$(realpath "$OPENSSL")" "$tree/openssl"
+ln -sfn "$(realpath "$ZLIB")" "$tree/zlib"
+ln -sfn "$(realpath "$NATIVE")" "$tree/native"
+# The compiler's own header directories (the C library, libstdc++, GCC's) lie where the toolchain is installed.
+# relpath-cc.sh names them instead through OUTPUT/tree/sdk: -nostdinc and these lists. The order is the one of a
+# toolchain used where it was built, GCC's own directory last (as GCC is configured for musl); a toolchain moved
+# after its build puts that directory before the C library's, and would read stdarg.h and stdint.h from it.
+sdk=$(realpath "$(dirname "${CROSS}gcc")/..")
+ln -sfn "$sdk" "$tree/sdk"
+for lang in c c++; do
+    # shellcheck disable=SC2086
+    "${CROSS}gcc" $CFLAGS -x$lang -E -v /dev/null 2>&1 | sed -n '/^#include <...> search starts here:/,/^End of search list/p' |
+        sed '1d;$d' | while read -r dir; do
+            dir=$(realpath "$dir")
+            case $dir in "$sdk"/*) echo "$tree/sdk${dir#"$sdk"}" ;; *) echo "server: header directory $dir is outside $sdk" >&2; exit 1 ;; esac
+        done > "$deps/sysinclude.$lang.found"
+    { grep -v '/lib/gcc/[^/]*/[^/]*/include$' "$deps/sysinclude.$lang.found"; grep '/lib/gcc/[^/]*/[^/]*/include$' "$deps/sysinclude.$lang.found"; } > "$deps/sysinclude.$lang"
+    [ "$(wc -l < "$deps/sysinclude.$lang")" = "$(wc -l < "$deps/sysinclude.$lang.found")" ] && grep -q '/lib/gcc/' "$deps/sysinclude.$lang"
+done
+sysroot=$(realpath "$("${CROSS}gcc" -print-sysroot)")
+cross_tree=$tree/sdk/bin/$(basename "${CROSS}gcc" -gcc)
+launcher="$here/relpath-cc.sh;$out"
+src=$tree/src OPENSSL=$tree/openssl ZLIB=$tree/zlib NATIVE=$tree/native
+# Whole-program optimization, with the profile unless PGO says otherwise:
+#   unset     optimize with the recorded profile
+#   generate  the instrumented server that records one (profile/README.md)
+#   none      no profile
+CFLAGS="$CFLAGS -flto=$JOBS -fprofile-prefix-path=$out"
+case "${PGO:-use}" in
+    use)
+        rm -rf "$out/profile"; mkdir -p "$out/profile"
+        tar -xJf "$here/profile/server.gcda.tar.xz" -C "$out/profile"
+        # A function changed since the recording has no counts and is compiled as without a profile.
+        # -fprofile-use turns the loop vectorizer on unless it is switched off by its own name: the profile's
+        # -fno-tree-vectorize does not count for it. Compiler vectorization stays off (XTheadVector).
+        CFLAGS="$CFLAGS -fprofile-use -fprofile-dir=$out/profile -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch -fno-tree-loop-vectorize" ;;
+    generate)
+        # Counters only (the toolchain's libgcov has no thread-safe value profilers), updated atomically.
+        # An object names its counters' file after its own path, but ccache keys it by source and options only: a
+        # unit shared with a helper program would come from the cache under the helper's name. (With -fprofile-use
+        # ccache does not find the profile under its mangled name and compiles without caching.)
+        export CCACHE_DISABLE=1
+        CFLAGS="$CFLAGS -fprofile-generate -fprofile-update=atomic -fno-profile-values -fprofile-dir=/var/tmp/nkos-pgo" ;;
+    none) ;;
+    *) echo "PGO=$PGO: use generate or none" >&2; exit 2 ;;
+esac
 log() { printf '== server: %s\n' "$*"; }
 
 toolchain=$deps/toolchain.cmake
 cat > "$toolchain" <<EOF
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR riscv64)
-set(CMAKE_C_COMPILER ${CROSS}gcc)
-set(CMAKE_CXX_COMPILER ${CROSS}g++)
-set(CMAKE_SYSROOT $("${CROSS}gcc" -print-sysroot))
+set(CMAKE_C_COMPILER $cross_tree-gcc)
+set(CMAKE_CXX_COMPILER $cross_tree-g++)
+# The static libraries hold compiler bytecode, which only the plugin-aware archiver indexes.
+set(CMAKE_AR $cross_tree-gcc-ar)
+set(CMAKE_RANLIB $cross_tree-gcc-ranlib)
+# The launcher runs every compile and every link: the link passes the same options to the link-time compiler.
+set(CMAKE_C_COMPILER_LAUNCHER "$launcher")
+set(CMAKE_CXX_COMPILER_LAUNCHER "$launcher")
+set(CMAKE_C_LINKER_LAUNCHER "$launcher")
+set(CMAKE_CXX_LINKER_LAUNCHER "$launcher")
+set(CMAKE_SYSROOT $tree/sdk${sysroot#"$sdk"})
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 # The optimization level is the profile's, in CFLAGS: Release only adds NDEBUG (by default it appends -O3 after it).
 set(CMAKE_C_FLAGS_RELEASE "-DNDEBUG" CACHE STRING "")
@@ -78,14 +145,21 @@ curl_lib=$(find "$deps/curl.build" -name 'libcurl.so.4' | head -1)
 
 log "live555 (built with the server)"
 patches "$src/live555" live555
+patches "$src/multipart-parser-c" multipart-parser-c
 
 log NanoKVM-Server
-"$CMAKE" -S "$here" -B "$out/build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release \
-    "-DCMAKE_C_FLAGS=$CFLAGS" "-DCMAKE_CXX_FLAGS=$CFLAGS -ffile-prefix-map=$here=server-cpp" \
+# CMake names the object of a source outside its trees by the source's full path. Reached through OUTPUT/build,
+# these libraries get object names without the directories of this build.
+mkdir -p "$out/build/ext"
+ln -sfn ../../tree/src/live555 "$out/build/ext/live555"
+ln -sfn ../../tree/src/libspng/spng "$out/build/ext/spng"
+ln -sfn ../../tree/src/multipart-parser-c "$out/build/ext/multipart-parser-c"
+"$CMAKE" -S "$tree/server-cpp" -B "$out/build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release \
+    "-DCMAKE_C_FLAGS=$CFLAGS" "-DCMAKE_CXX_FLAGS=$CFLAGS" \
     -DLWS_ROOT="$deps/lws" -DOPENSSL_ROOT="$OPENSSL" -DGLAZE_ROOT="$src/glaze" -DRYML_HEADER="$src/rapidyaml.hpp" \
-    -DKVM_INCLUDE="$here/../support/additional/kvm/include" -DKVM_LIB_DIR="$NATIVE" -DTURBOJPEG_ROOT="$deps/turbo" \
-    -DSPNG_SRC="$src/libspng/spng" -DZLIB_ROOT="$ZLIB" -DCURL_INCLUDE="$src/curl/include" -DCURL_LIB="$curl_lib" \
-    -DLDC_ROOT="$deps/ldc" -DLIVE555_SRC="$src/live555" > "$out/server.cmake.log" 2>&1 || { tail -30 "$out/server.cmake.log" >&2; exit 1; }
+    -DKVM_INCLUDE="$tree/kvm-include" -DKVM_LIB_DIR="$NATIVE" -DTURBOJPEG_ROOT="$deps/turbo" \
+    -DSPNG_SRC="$out/build/ext/spng" -DZLIB_ROOT="$ZLIB" -DCURL_INCLUDE="$src/curl/include" -DCURL_LIB="$curl_lib" \
+    -DMULTIPART_ROOT="$out/build/ext/multipart-parser-c" -DLDC_ROOT="$deps/ldc" -DLIVE555_SRC="$out/build/ext/live555" > "$out/server.cmake.log" 2>&1 || { tail -30 "$out/server.cmake.log" >&2; exit 1; }
 ninja -C "$out/build" -j "$JOBS" > "$out/server.log" 2>&1 || { grep -E "error|FAILED" "$out/server.log" | head -30 >&2; exit 1; }
 for exe in "$out"/build/NanoKVM-Server "$out"/build/nkos-*; do
     [ -f "$exe" ] || continue

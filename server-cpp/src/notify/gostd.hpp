@@ -2,7 +2,9 @@
 
 // The parts of Go's standard library the notifications rely on, with Go's behaviour: what the Go server accepted,
 // wrote and sent stays the same (UTF-8 and Unicode spaces, %q, URLs and query strings, mail addresses, RFC 2047
-// words, quoted-printable, multipart bodies, the time layouts of the messages).
+// words, multipart bodies, the time layouts of the messages).
+
+#include "common/text.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -15,21 +17,19 @@
 
 namespace nkos::notify::gostd {
 
-// utf8.DecodeRuneInString at i: the rune and its length; an invalid byte is U+FFFD of length 1.
-std::pair<char32_t, std::size_t> decode_rune(std::string_view s, std::size_t i);
-void append_rune(std::string &out, char32_t r);
-// utf8.RuneCountInString.
-std::size_t rune_count(std::string_view s);
-// unicode.IsSpace.
-bool is_space(char32_t r);
-// strings.TrimSpace, strings.Fields, strings.ToLower.
-std::string trim_space(std::string_view s);
-std::vector<std::string> fields(std::string_view s);
+// UTF-8 and white space (common/text.hpp).
+using text::append_rune;
+using text::decode_rune;
+using text::fields;
+using text::is_space;
+using text::rune_count;
+using text::trim_space;
+// strings.ToLower.
 std::string to_lower(std::string_view s);
 // strings.ContainsAny.
 bool contains_any(std::string_view s, std::string_view chars);
 // strconv.Quote: the %q of a string.
-std::string quote(std::string_view s);
+using text::quote;
 // strings.NewReplacer(old1, new1, ...).Replace for the replacers of the notifications: at each position the first
 // pair (in order) whose old string matches is replaced.
 std::string replace(std::string_view s, const std::vector<std::pair<std::string_view, std::string_view>> &pairs);
@@ -38,17 +38,12 @@ namespace url {
 
 std::string query_escape(std::string_view s);
 std::string path_escape(std::string_view s);
-std::optional<std::string> query_unescape(std::string_view s);
-
-// url.URL, the parts the notifications use.
+// The HTTP URL parts used by notifications and the OAuth callback.
 struct URL {
-	std::string scheme, opaque, host, path, raw_path, raw_query, fragment;
-	bool force_query = false;
-	std::string escaped_path() const;
+	std::string path, escaped_path, raw_query;
+	bool has_query = false;
 	std::string request_uri() const;
 };
-
-// url.Parse; nullopt where Go returns an error.
 std::optional<URL> parse(std::string_view raw);
 
 // url.Values: keys in order, each with its values in order.
@@ -78,8 +73,6 @@ namespace mime {
 // mime.QEncoding.Encode and mime.BEncoding.Encode.
 std::string q_encode(std::string_view charset, std::string_view s);
 std::string b_encode(std::string_view charset, std::string_view s);
-// What mime/quotedprintable's Writer writes for s, closed.
-std::string quoted_printable(std::string_view s);
 
 } // namespace mime
 

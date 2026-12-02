@@ -45,11 +45,10 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import addon_packages
-from release_assets import STORAGE_PREFIX, STORAGE_MARKER, storage_tag, image_versions
+from release_assets import OS_TAG as VERSION, STORAGE_PREFIX, STORAGE_MARKER, storage_tag, image_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'dormancygrace/NanoKVM-OS'
-VERSION = re.compile(r'v(\d+)\.(\d+)\.(\d+)(?:-beta\.([1-9][0-9]*))?')
 INDEXES = ('APKINDEX.tar.gz', 'Packages.adb')
 MARKER = '.nanokvm-apk-repository'
 MARKER_CONTENT = 'NanoKVM APK repository assembler v1\n'
@@ -171,7 +170,7 @@ def order(release):
     match = VERSION.fullmatch(release['tag_name'])
     if match:
         # Stable X.Y.Z supersedes every X.Y.Z-beta.N, as it does in APK.
-        return (1, tuple(map(int, match.groups()[:3])), not bool(match[4]), int(match[4] or 0))
+        return (1, tuple(map(int, match.groups()[:3])), not bool(match[4]), int(match[5] or 0))
     return (0, (), False, release['published_at'])
 
 
@@ -270,7 +269,7 @@ def image_badge(output, published, include_beta=False):
 ''')
 
 
-def assemble(output, published, keep, branch, keys, fetch=fetch, channel='stable', base=None):
+def assemble(output, published, keep, branch, keys, fetch=fetch, channel='stable', base=None, prefix=None):
     """base: the pins of the add-on repository's packages that nanokvm-release
     depends on (addon_packages.BASE), which the OS index offers too."""
     published = [r for r in published if channel == 'beta' or not is_beta(r)]
@@ -293,10 +292,15 @@ def assemble(output, published, keep, branch, keys, fetch=fetch, channel='stable
     if 'packages.json' in {a['name'] for a in newest['assets']}:
         (repo / 'packages.json').write_bytes(checked(newest, 'packages.json', sums[newest['tag_name']], fetch))
     # The size each package has in the newest index that names it.
-    wanted = {}
+    wanted, digests = {}, {}
     for release in reversed(published[:keep]):
-        index = checked(release, 'APKINDEX.tar.gz', sums[release['tag_name']], fetch)
-        wanted.update(index_packages(index))
+        release_sums = sums[release['tag_name']]
+        index = checked(release, 'APKINDEX.tar.gz', release_sums, fetch)
+        for name, size in index_packages(index).items():
+            # Two cached indexes for one URL must agree on its bytes.
+            if name in release_sums and digests.setdefault(name, release_sums[name]) != release_sums[name]:
+                raise ValueError(f'Conflicting APK contents for {name} in one feed')
+            wanted[name] = size
     for name, size in sorted(wanted.items()):
         source = next((r for r in published if name in {a['name'] for a in r['assets']}), None)
         if source is None:
@@ -320,7 +324,8 @@ def assemble(output, published, keep, branch, keys, fetch=fetch, channel='stable
     for key in sorted(Path(keys).glob('*.pub')):
         shutil.copy(key, output / 'keys' / key.name)
         key_links.append(f'<li><a href="keys/{escape(key.name)}">{escape(key.name)}</a></li>')
-    prefix = 'beta/' if channel == 'beta' else ''
+    prefix = ('beta' if channel == 'beta' else '') if prefix is None else prefix
+    prefix = prefix + '/' if prefix else ''
     line = f'{PAGES_URL}/{prefix}alpine/v{branch}/riscv64/Packages.adb'
     addon_line = addon_repository(branch)
     (output / 'index.html').write_text(f'''<!doctype html>

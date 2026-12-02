@@ -5,8 +5,9 @@
 //   nanokvm-ocr DET.cvimodel REC.cvimodel DICT.txt [SURE.cvimodel] < picture
 //
 // Several recognition models of one height may be given, comma-separated:
-// each line goes through the narrowest that holds it. REC.cvimodel:N is one
-// model with N programs, its widths, sharing the weights. SURE, a bigger
+// each line goes through the narrowest that holds it. One model may hold
+// several programs, its widths, sharing the weights: all are used (a count
+// after the name, REC.cvimodel:N, is accepted and ignored). SURE, a bigger
 // recognizer with the same dictionary (given the same way), reads again the
 // lines with a doubtful character.
 //
@@ -21,7 +22,8 @@
 //
 // Detection runs on the picture at half size when it is wider than 1280 (the
 // detector still finds 10-20 px screen text at 5-10 px), in tiles of the
-// model's input size; recognition reads the boxes from the full picture.
+// model's input size (a 1080p screen: two, one above the other); recognition
+// reads the boxes from the full picture.
 // The DB probability map gives text regions; a region wider than the
 // recognition input is cut at its widest blank columns, so the input holds
 // it without squeezing it. Recognition is CTC: the most likely character
@@ -444,9 +446,11 @@ int argmax(const float *p, int n, float &best) {
         }
         const vfloat32m1_t m = __riscv_vfredmax_vs_f32m4_f32m1(top, __riscv_vfmv_v_f_f32m1(p[0], 1), vl);
         best = __riscv_vfmv_f_s_f32m1_f32(m);
-        const vbool8_t is_best = __riscv_vmfeq_vf_f32m4_b8(top, best, vl);
-        const vuint32m1_t first = __riscv_vredminu_vs_u32m4_u32m1_m(is_best, where,
-            __riscv_vmv_v_x_u32m1(UINT32_MAX, 1), vl);
+        // Not a masked reduction: GCC may put its result in v0, the mask register, which RVV 1.0 allows and
+        // RVV 0.7.1 does not (an illegal instruction on the C906). The other lanes get the largest index instead.
+        const vbool8_t not_best = __riscv_vmfne_vf_f32m4_b8(top, best, vl);
+        const vuint32m1_t first = __riscv_vredminu_vs_u32m4_u32m1(
+            __riscv_vmerge_vxm_u32m4(where, UINT32_MAX, not_best, vl), __riscv_vmv_v_x_u32m1(UINT32_MAX, 1), vl);
         at = static_cast<int>(__riscv_vmv_x_s_u32m1_u32(first));
     }
     for (; i < n; ++i)
@@ -930,8 +934,11 @@ int main(int argc, char **argv) {
         return true;
     };
     // Recognition models of one height in several widths, narrowest first.
-    // REC.cvimodel:N is one recognizer whose N programs (its widths) share
-    // the weights, loaded once, once a ModelFiles has read their files.
+    // One recognizer holds its widths as programs that share the weights,
+    // loaded once, once a ModelFiles has read their files. All of them are
+    // opened; the N of REC.cvimodel:N is not needed and not used (a model
+    // made for an older helper has three programs, a newer one more, with
+    // those three first).
     using Recs = std::vector<std::unique_ptr<Model>>;
     auto load_recs = [&](const char *list, Recs &recs, ModelFiles &files) {
         files.wait();
@@ -943,11 +950,13 @@ int main(int argc, char **argv) {
         }
         for (const std::string &arg : rec_paths) {
             const size_t colon = arg.rfind(':');
-            const int programs = colon == std::string::npos ? 1 : std::atoi(arg.c_str() + colon + 1);
-            const std::string path = programs > 1 ? arg.substr(0, colon) : arg;
+            const bool counted = colon != std::string::npos && std::atoi(arg.c_str() + colon + 1) > 0;
+            const std::string path = counted ? arg.substr(0, colon) : arg;
             recs.push_back(std::make_unique<Model>());
             const Model &first = *recs.back();
             if (!load(*recs.back(), path.c_str())) return false;
+            int32_t programs = 1;
+            if (CVI_NN_GetProgramNum(first.handle, &programs) != 0) return false;
             for (int program = 1; program < programs; ++program) {
                 recs.push_back(std::make_unique<Model>());
                 Model &m = *recs.back();
@@ -960,8 +969,8 @@ int main(int argc, char **argv) {
         std::sort(recs.begin(), recs.end(), [](const auto &a, const auto &b) { return a->in_w < b->in_w; });
         return true;
     };
-    // The memory the detector takes (61.5 MiB for 960x544).
-    const size_t det_memory = 64u << 20;
+    // The memory the detector takes (41.6 MiB for 960x320).
+    const size_t det_memory = 44u << 20;
     // Each model is loaded once (a load reads it from the card, 0.25-1.2 s).
     // The detector and the recognizers do not fit in memory together next to
     // the video buffers: the detector is freed before the recognizers load.
@@ -978,7 +987,7 @@ int main(int argc, char **argv) {
     //
     // A detector file the cache already holds was read by an earlier run
     // under the same hold, outside the TPU's memory: then nothing is held, as
-    // the kernel clears every byte of it it hands out (64 MiB) and the hold
+    // the kernel clears the entire allocation it hands out and the hold
     // would only keep the file there. Between runs the cache loses a few of
     // its pages (well under 1 %); the runtime reads those itself.
     auto start = std::chrono::steady_clock::now();
@@ -1007,7 +1016,11 @@ int main(int argc, char **argv) {
         if (argc == 5) sure_files = std::make_unique<ModelFiles>(argv[4]);
         // Tiles overlap by a text line or two, so no line is cut in all of them.
         const int overlap = 48;
-        for (int ty = 0; ty < small.height; ty += det.in_h - overlap) {
+        // The last row of tiles ends at the picture's bottom: it overlaps the row above by more instead of
+        // reaching past the picture, where the detector reads worse (a tile with an empty band under it lost
+        // words of a dense console). Side by side the tiles keep their step: a line that crosses from one
+        // into the next is read in two pieces, and a wide overlap would drop the shorter one.
+        for (int ty = 0;;) {
             for (int tx = 0; tx < small.width; tx += det.in_w - overlap) {
                 if (!detect_tile(det, small, tx, ty, regions)) {
                     std::fprintf(stderr, "nanokvm-ocr: text detection failed on the TPU\n");
@@ -1016,6 +1029,7 @@ int main(int argc, char **argv) {
                 if (tx + det.in_w >= small.width) break;
             }
             if (ty + det.in_h >= small.height) break;
+            ty = std::min(ty + det.in_h - overlap, small.height - det.in_h);
         }
         memory_note("detector");
     }

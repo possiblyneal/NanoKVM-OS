@@ -1,7 +1,8 @@
 // Settings archives and their policy, as the Go server's recovery/archive.go and policy.go.
 
 #include "recovery/internal.hpp"
-#include "recovery/yaml_v3.hpp"
+#include "common/path.hpp"
+#include "recovery/yaml_edit.hpp"
 
 #include "common/base64.hpp"
 #include "common/gojson.hpp"
@@ -34,7 +35,7 @@ const char *const settings_text = R"(
  etc/kvm/hevc_vi_direct etc/kvm/watermark.json etc/kvm/hdmi_disable etc/kvm/hdmi_idle_timeout etc/kvm/atx etc/kvm/screen-text-off
  etc/kvm/rtsp.json
  etc/kvm/mcp.json etc/kvm/ai-control.mode etc/kvm/autostart.list etc/kvm/host-sensors
- etc/kvm/wifi.ssid etc/kvm/wifi.pass etc/kvm/wifi.disabled etc/kvm/wifi.band_preference etc/kvm/wifi.country
+ etc/kvm/wifi.ssid etc/kvm/wifi.pass etc/kvm/wifi.disabled etc/kvm/wifi.band_preference etc/kvm/wifi.country etc/kvm/wifi.vht etc/kvm/wifi.he
  etc/kvm/wifi.ap.enabled etc/kvm/wifi.ap.ssid etc/kvm/wifi.ap.pass etc/kvm/wifi.ap.band etc/kvm/wifi.ap.channel
  etc/kvm/wifi.ap.hidden etc/kvm/wifi.ap.subnet etc/kvm/wifi.ap.internet etc/kvm/wifi.ap.dns
  etc/kvm/usb-before-rustdesk.json
@@ -459,7 +460,7 @@ bool retired(const std::string &p) { return p == "etc/kvm/GOMEMLIMIT"; }
 
 bool allowed(const std::string &p)
 {
-	if (p.empty() || go_clean(p) != p || p[0] == '/' || p.find_first_of(std::string("\\\0\r\n", 4)) != std::string::npos) return false;
+	if (p.empty() || path::clean(p) != p || p[0] == '/' || p.find_first_of(std::string("\\\0\r\n", 4)) != std::string::npos) return false;
 	if (retired(p)) return true;
 	for (const auto &s : settings_list())
 		if (p == s) return true;
@@ -513,7 +514,7 @@ Error validate(const Archive &a)
 				return "settings entry outside the archive's groups: " + f.path;
 			if (f.path == "etc/kvm/pwd")
 				if (auto e = validate_accounts(f.data.value_or("")); !e.empty()) return e;
-			if (f.path == "etc/kvm/server.yaml" && !yamlv3::valid_ports(f.data.value_or(""))) return "invalid server configuration";
+			if (f.path == "etc/kvm/server.yaml" && !yamledit::valid_ports(f.data.value_or(""))) return "invalid server configuration";
 		}
 	if (a.packages)
 		for (const auto &s : *a.packages)
