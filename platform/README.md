@@ -23,6 +23,7 @@ Every upstream input is pinned in `sources.lock` and checked when it is download
 | `images/web/` | `nanokvm-web`, `/kvmapp/server/web` |
 | `images/tools/` (devmem, `nanokvm_update_edid`, `nkos-board-probe`, `usb-audio-capture`, EDID profiles) | `nanokvm-base`, `nanokvm`, `nanokvm-firmware` |
 | `images/tools/zlib-ng/` (zlib-ng as `libz.so.1`, used by NanoKVM-Server at runtime, and its license) | `nanokvm-zlib`, in place of Alpine's `zlib`; the license also in `nanokvm`, `/usr/share/licenses/nanokvm` |
+| `images/tools/musl/` (musl as `ld-musl-riscv64.so.1`, with the C906 `mem*` functions, and its license) | `nanokvm-musl`, in place of Alpine's `musl` |
 | `images/tools/exfatprogs/` (exfatprogs 1.4.5 and its license) | `nanokvm-exfatprogs1` |
 | `fip.bin`, `fip-licenses/` | `nanokvm-bootloader`; its trigger puts `fip.bin` on the boot partition |
 | `images/firmware/` (AIC8800 Wi-Fi, regulatory database, video codec) | `nanokvm-firmware` |
@@ -35,7 +36,7 @@ Every upstream input is pinned in `sources.lock` and checked when it is download
 
 Use the Release workflow on `v4` for Go-based 4.x releases and on `main` for
 5.x. Both branches support patch and minor releases. The first release on
-the 5.x line is 5.0.0 (or 5.0.0-beta.1 on the beta channel). For a tag build,
+the 5.x line is 5.0.0 (or 5.0.0-beta on the beta channel). For a tag build,
 set the matching version in `firmware/alpine/release.env` and tag a commit on
 the corresponding branch. Keep the release workflow and version selector in
 sync when backporting release tooling to `v4`.
@@ -139,7 +140,7 @@ remain installed for old package verification and rollback. See the
 
 The package `nanokvm-keys` installs the public keys of `firmware/alpine/keys` (with `-d`, also the test keys) in `/etc/apk/keys` and owns them, so a later release can add or remove a key; on an older device it also moves the NanoKVM repository line to the v3 index. The rootfs step copies the keys into the root before it installs `nanokvm-release`, and apk takes over the identical files; the step fails if a key in `/etc/apk/keys` has no owner. Publishing a release, moving to the ECDSA key and replacing a key are described in [firmware/alpine/README.md](../firmware/alpine/README.md#signing-keys).
 
-The root file system uses official Alpine packages (`BUILD_PROFILE="stock"`), with NanoKVM-built zlib-ng and OpenSSL runtimes. `nanokvm-openssl3` supplies OpenSSL 3.5.9 LTS with the C906 `-O3` profile and ABI3 libraries. Releases up to v2.0-b7 used a broader `c906-scalar` overlay; that overlay is not built here.
+The root file system uses official Alpine packages (`BUILD_PROFILE="stock"`), with NanoKVM-built zlib-ng and OpenSSL runtimes. `nanokvm-openssl3` supplies OpenSSL 3.5.10 LTS with the C906 `-O3` profile and ABI3 libraries. Releases up to v2.0-b7 used a broader `c906-scalar` overlay; that overlay is not built here.
 
 ## What is here
 
@@ -378,7 +379,7 @@ depends on RustDesk, the computer sensors and the screen model by name: the
 `rootfs` step installs them from the signed add-on repository, whatever their
 newest published versions are, and the OS v3 indexes offer the newest of each
 too. Add-ons declare capability dependencies; a version requiring a newer runtime cannot be
-installed on an incompatible OS. PicoClaw and acme.sh continue to use their
+installed on an incompatible OS. acme.sh continues to use its
 existing upstream and Alpine update mechanisms.
 
 ## Reusing compiled components in CI

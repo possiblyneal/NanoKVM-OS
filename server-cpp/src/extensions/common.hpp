@@ -5,6 +5,8 @@
 // (process groups, a replaced environment, Go's error texts), the private file write of the VPN profiles, Go's
 // strconv.Quote and duration texts, the random source, and the program-version cache (internal/toolcache).
 
+#include "common/fs.hpp"
+#include "common/text.hpp"
 #include "http/router.hpp"
 
 #include <chrono>
@@ -44,12 +46,9 @@ void answer_later(http::Request &req, http::Response &res, std::function<Reply()
 
 // --- Go texts -------------------------------------------------------------------------------------------------------
 
-// strconv.Quote, with Go's IsPrint table.
-std::string go_quote(std::string_view s);
-bool is_print(char32_t r);
-// utf8.DecodeRuneInString: the rune and its width (U+FFFD and 1 for an invalid byte).
-std::pair<char32_t, std::size_t> decode_rune(std::string_view s, std::size_t i);
-void append_rune(std::string &out, char32_t r);
+using text::is_print;
+using text::append_rune;
+using text::decode_rune;
 // strconv.ParseInt(s, 10, 64) and ParseUint(s, 10, 64) with the error ignored, as callers that write "n, _ :=" get
 // them: 0 for a syntax error, the limit of the type when out of range.
 std::int64_t parse_int_value(std::string_view s);
@@ -109,7 +108,7 @@ std::string not_found(const std::string &name);
 // writePrivate / atomicWrite of the VPN services: the directory (0700), a ".pending-" temporary file there (0600),
 // synced, renamed over path, the directory synced. "" or Go's error text.
 std::string write_private(const std::string &path, std::string_view data);
-std::optional<std::string> read_file(const std::string &path);
+using fs::read_file;
 bool stat_ok(const std::string &path);
 bool lstat_ok(const std::string &path);
 // errno of os.Remove (0 on success).

@@ -163,6 +163,15 @@
     "openvpnUpConfirm": "{{name}} をオンにしますか?",
     "openvpnUpDescription": "OpenVPN プロファイルはすべての通信をトンネルに送ることがあります(redirect-gateway)。その場合、このページの接続が切れる可能性があります。"
   },
+  "overview": {
+    "host": {
+      "title": "ホスト",
+      "powerStatus": "電源状態",
+      "poweredOn": "電源オン",
+      "poweredOff": "電源オフ",
+      "unknown": "不明"
+    }
+  },
   "dashboard": {
     "title": "ダッシュボード",
     "live": "このページを開いている間は自動更新されます",
@@ -543,6 +552,7 @@
     "dropdownFrench": "フランス語",
     "dropdownRussian": "ロシア語",
     "dropdownSpanish": "スペイン語",
+    "dropdownJapanese": "日本語 (JIS)",
     "sequences": {
       "title": "キーシーケンス",
       "tips": "NanoKVM が一定のタイミングでキーを押します。このタブが入力の操作権を持っている必要があります。",
@@ -1105,7 +1115,7 @@
       "regenerateConfirmTitle": "MCP API キーを再生成しますか？",
       "regenerateConfirmDesc": "現在のキーは直ちに使用できなくなります。",
       "enableConfirmTitle": "外部 MCP 制御を有効にしますか？",
-      "enableConfirmDesc": "MCP を有効にすると PicoClaw が停止し、アクティブな PicoClaw セッションがすべて終了します。",
+      "enableConfirmDesc": "MCP を有効にすると ZeroClaw が停止し、アクティブな ZeroClaw セッションがすべて終了します。",
       "hostControl": "電源・仮想メディア・Wake-on-LAN",
       "hostControlDesc": "MCP クライアントにホストの電源ボタンとリセットボタンの操作、仮想ディスクへのイメージのマウント、Wake-on-LAN の送信も許可します",
       "hostControlConfirmTitle": "MCP クライアントにホストの制御を許可しますか？",
@@ -1671,6 +1681,7 @@
         "countryNeededTitle": "Wi-Fi の国/地域を選択してください",
         "countryNeeded": "5 GHz のアクセスポイントには、それを許可する国/地域の設定が必要です。選択されるまで、アクセスポイントは 2.4 GHz で動作します。",
         "countryNoChannels": "現在の Wi-Fi の国/地域では、アクセスポイントに 5 GHz チャネルを使用できないため、2.4 GHz で動作します。デバイスが別の場所にある場合は、その国/地域を選択してください。",
+        "countryUnsetClient": "国が未設定だと 5 GHz チャネルは受信のみとなり、5 GHz ネットワークへの接続が失敗して 2.4 GHz に切り替わることがあります。",
         "scan": "ネットワークをスキャン",
         "scanFailed": "ネットワークをスキャンできませんでした。もう一度お試しください。",
         "availableNetworks": "利用可能なネットワーク",
@@ -1711,7 +1722,15 @@
         "joinConfirm": "{{ssid}} に接続しますか?",
         "joinOverWifi": "このページは Wi-Fi 経由です。別のネットワークに接続するとこの接続は切れ、デバイスは新しいネットワークで割り当てられたアドレスで応答します。",
         "autoConnect": "自動的に接続する",
-        "savedTag": "保存済み"
+        "savedTag": "保存済み",
+        "advanced": "詳細設定",
+        "wifi5": "Wi-Fi 5 (802.11ac)",
+        "wifi5Hint": "オフ: Wi-Fi は Wi-Fi 4 (802.11n) で接続します。",
+        "wifi6": "Wi-Fi 6 (802.11ax)",
+        "wifi6Hint": "Wi-Fi 5 が必要です。AIC8801 チップでは既定でオフ: Wi-Fi 6 接続が数秒間止まり、映像が固まります。",
+        "standardsConfirm": "Wi-Fi 規格を変更しますか？",
+        "standardsRestart": "Wi-Fi ドライバーを再読み込みし、数秒で Wi-Fi が再接続します。",
+        "standardsPending": "保存しました。次に Wi-Fi ドライバーを読み込んだときに有効になります。"
       },
       "wifiSaved": {
         "title": "保存済みネットワーク",
@@ -2311,16 +2330,112 @@
       "screenText": {
         "title": "文字認識",
         "enabled": "文字認識",
-        "enabledDescription": "オンにすると、画面上部のボタンで画面の文字を読み取れ、MCP と PicoClaw も読み取れます。オフでは、どれも読み取れません。",
+        "enabledDescription": "オンにすると、画面上部のボタンで画面の文字を読み取れ、MCP と ZeroClaw も読み取れます。オフでは、どれも読み取れません。",
         "switchFailed": "設定を保存できませんでした"
       },
+      "tools": {
+        "title": "ツール",
+        "description": "各 AI クライアントが使用できるツールを選択します。ZeroClaw は内蔵アシスタント、MCP は MCP キーで接続する外部クライアントです。オフにしたツールはそのクライアントに提示されず、要求されても拒否されます。「確認」にすると、ZeroClaw はそのツールを使えますが、使用のたびにチャットで確認を求められます。",
+        "agentRestart": "ZeroClaw への変更は次のタスクから適用されます。実行中のタスクは停止されます。",
+        "reset": "既定値",
+        "saveFailed": "設定を保存できませんでした",
+        "loadFailed": "ツールを読み込めませんでした",
+        "unavailable": "現在このデバイスでは利用できません。",
+        "damaged": "保存された選択を読み込めなかったため、すべてのツールがオフになっています。「既定値」を押して保存し直すと、ツールを変更できるようになります。",
+        "unknown": "保存に失敗し、その後、保存済みの設定を読み取れませんでした。スイッチが実際の状態を示していない可能性があります。続けるには読み込み直してください。",
+        "readAgain": "再読み込み",
+        "hostControlOff": "MCP クライアントがこのツールを使えるのは、「{{name}}」がオンのときだけです（設定 > AI > MCP サービス）。",
+        "choices": {
+          "allow": "許可",
+          "ask": "確認",
+          "deny": "オフ"
+        },
+        "clients": {
+          "agent": "ZeroClaw",
+          "mcp": "MCP"
+        },
+        "groups": {
+          "other": {
+            "title": "その他",
+            "description": "このページにグループがないツール。"
+          },
+          "view": {
+            "title": "閲覧",
+            "description": "コンピューターの画面と状態を確認します。コンピューター側は何も変更されません。"
+          },
+          "input": {
+            "title": "キーボードとマウス",
+            "description": "このページから行うのと同じように、文字入力、キー操作、マウス操作を行います。そのクライアントの AI 制御モードでのみ動作します。"
+          },
+          "power": {
+            "title": "電源",
+            "description": "コンピューターの電源のオン／オフ、再起動、スリープを行います。コンピューター上の保存されていない作業は失われる可能性があります。"
+          },
+          "media": {
+            "title": "仮想ディスク",
+            "description": "NanoKVM の仮想 USB ディスクとしてコンピューターに見える内容を変更します。"
+          },
+          "console": {
+            "title": "シリアルコンソール",
+            "description": "USB シリアル経由でコンピューターのテキストコンソールを使用します。USB プロファイルのシリアル機能と、コンピューター側のそのポート上のコンソールが必要です。"
+          },
+          "device": {
+            "title": "NanoKVM",
+            "description": "コンピューターではなく、NanoKVM 自体を変更または使用します。"
+          }
+        },
+        "names": {
+          "screenshot": "スクリーンショット",
+          "screen_text": "画面のテキスト",
+          "host_status": "ホストの状態",
+          "type_text": "テキスト入力",
+          "press_keys": "キー操作",
+          "click_mouse": "クリック",
+          "move_mouse": "ポインターの移動",
+          "drag_mouse": "ドラッグ",
+          "scroll_mouse": "スクロール",
+          "press_media_key": "メディアキー",
+          "power": "電源ボタンとリセットボタン",
+          "press_system_key": "Power／Sleep／Wake キー",
+          "wake_on_lan": "Wake-on-LAN",
+          "virtual_media": "仮想ディスク",
+          "screen_state": "画面の状態",
+          "wait_for_screen": "画面の待機",
+          "host_sensors": "ホストのセンサー",
+          "capture": "画面キャプチャ",
+          "serial_console": "シリアルコンソール",
+          "notify_user": "ユーザーへの通知"
+        },
+        "details": {
+          "screenshot": "画面の画像。",
+          "screen_text": "デバイス上で読み取った画面のテキスト。文字認識が必要です。",
+          "host_status": "電源、映像信号、キーボードのインジケーター（画像なし）。",
+          "type_text": "短いテキストを入力します。",
+          "press_keys": "1 つのキーまたはショートカットを押します。",
+          "click_mouse": "マウスボタンをクリックします。",
+          "move_mouse": "ポインターを移動します。",
+          "drag_mouse": "ボタンを押したままドラッグします（テキストの選択、ウィンドウの移動）。",
+          "scroll_mouse": "マウスホイールを回します。",
+          "press_media_key": "再生、音量、明るさ、ブラウザーの各キー。",
+          "power": "ATX 接続を通じてコンピューターの電源ボタンまたはリセットボタンを押します。",
+          "press_system_key": "キーボードの Power、Sleep、Wake Up キーを押します。",
+          "wake_on_lan": "NanoKVM のネットワーク上のコンピューターにウェイクアップパケットを送信します。",
+          "virtual_media": "ディスクイメージを一覧表示し、マウントまたは取り出します。",
+          "screen_state": "デスクトップ、停止エラー画面、テキストコンソール、空白の画面、ファームウェア画面を画像なしで判別します。",
+          "wait_for_screen": "スクリーンショットを繰り返す代わりに、画面が変化するか変化が止まるまで待ちます。",
+          "host_sensors": "コンピューター上のセンサーエージェントから取得した温度、ファン、負荷。",
+          "capture": "画面のキャプチャをオンまたはオフにします。オフにすると、視聴中の全員の映像が終了します。",
+          "serial_console": "USB シリアルポート経由でコンピューターのテキストコンソールに入力し、応答を読み取ります。ログイン済みのコンソールでは、コンピューター上でコマンドが実行されます。",
+          "notify_user": "設定したチャンネル（設定 > 通知）を通じて通知を送信します。たとえば長いタスクが終了したときなどです。"
+        }
+      },
       "picoclaw": {
-        "notInstalled": "PicoClaw はインストールされていません。",
+        "notInstalled": "ZeroClaw はインストールされていません。",
         "model": "モデル",
         "noModel": "モデルが設定されていません",
         "openChat": "チャットを開く",
         "changeModel": "モデルを変更",
-        "changeModelDescription": "API キーとベース URL は保存後に表示されません。モデルを変更するには 3 項目すべてを入力してください。"
+        "changeModelDescription": "保存済みの API キーは表示されません。空欄にすると現在のキーが保持されます。"
       }
     },
     "schedule": {
@@ -2406,12 +2521,14 @@
         "power": "ホストの電源",
         "hdmi": "HDMI 信号",
         "security": "ログイン",
-        "screen": "画面上のクラッシュ"
+        "screen": "画面上のクラッシュ",
+        "agent": "アシスタントのメッセージ"
       },
       "eventHint": {
         "power": "ホストの電源が入った、または切れた。ATX 制御と電源 LED の接続が必要です。",
         "hdmi": "映像が途切れた、または戻った（ホストが画面をオフにした場合も含む）。ビデオキャプチャ中に検出します。",
-        "security": "ログイン失敗でブロックされたアドレス、IPMI のログイン試行の超過、新しいアドレスからのログイン。"
+        "security": "ログイン失敗でブロックされたアドレス、IPMI のログイン試行の超過、新しいアドレスからのログイン。",
+        "agent": "AI アシスタントが通知ツールで送信する内容。そのツールが許可されている場合（設定 > AI > ツール）。"
       },
       "field": {
         "token": "トークン",
@@ -2496,6 +2613,7 @@
         "security_new-address": "新しいアドレスからのログイン",
         "screen_bsod": "ブルースクリーン",
         "screen_panic": "Kernel panic",
+        "agent_message": "アシスタントのメッセージ",
         "test": "テストメッセージ"
       },
       "provider": {
@@ -2594,10 +2712,14 @@
     }
   },
   "picoclaw": {
+    "page": {
+      "open": "専用ページで開く",
+      "openScreen": "リモート画面を開く"
+    },
     "moreActions": "その他の操作",
-    "title": "PicoClaw アシスタント",
+    "title": "ZeroClaw アシスタント",
     "empty": "パネルを開いてタスクを開始して開始します。",
-    "inputPlaceholder": "PicoClaw に実行してほしいことを説明してください",
+    "inputPlaceholder": "ZeroClaw に実行してほしいことを説明してください",
     "newConversation": "新しい会話",
     "processing": "処理中...",
     "agent": {
@@ -2610,27 +2732,29 @@
       "label": "エージェントの役割"
     },
     "send": "送信",
+    "stop": "タスクを停止",
     "cancel": "キャンセル",
     "status": {
       "connecting": "ゲートウェイに接続しています...",
-      "connected": "PicoClaw セッションが接続されました",
-      "disconnected": "PicoClaw セッションが終了しました",
+      "connected": "ZeroClaw セッションが接続されました",
+      "disconnected": "ZeroClaw セッションが終了しました",
       "stopped": "停止要求が送信されました",
-      "runtimeStarted": "PicoClaw ランタイムが開始されました",
-      "runtimeStartFailed": "PicoClaw ランタイムの開始に失敗しました",
-      "runtimeStopped": "PicoClaw ランタイムが停止しました",
-      "runtimeStopFailed": "PicoClaw ランタイムの停止に失敗しました",
+      "stopFailed": "停止要求を送信できませんでした",
+      "runtimeStarted": "ZeroClaw ランタイムが開始されました",
+      "runtimeStartFailed": "ZeroClaw ランタイムの開始に失敗しました",
+      "runtimeStopped": "ZeroClaw ランタイムが停止しました",
+      "runtimeStopFailed": "ZeroClaw ランタイムの停止に失敗しました",
       "controlSwitchedToMCP": "制御が外部 MCP サービスに切り替わりました"
     },
     "connection": {
       "runtime": {
         "checking": "チェック中",
-        "restoring": "PicoClaw を復元中",
+        "restoring": "ZeroClaw を復元中",
         "ready": "ランタイムの準備が完了しました",
         "stopped": "ランタイムが停止しました",
         "blockedByMCP": "外部 MCP 制御が有効です",
         "readyBlockedByMCP": "実行環境は動作していますが、現在は外部 MCP がデバイスへの入力を制御しています。",
-        "readyWithoutControl": "実行環境は動作しています。再接続する前に PicoClaw にデバイスの制御権を与えてください。",
+        "readyWithoutControl": "実行環境は動作しています。再接続する前に ZeroClaw にデバイスの制御権を与えてください。",
         "unavailable": "ランタイムが使用できません",
         "configError": "構成エラー"
       },
@@ -2639,8 +2763,8 @@
         "connected": "接続されました",
         "disconnected": "未接続",
         "reconnect": "再接続",
-        "reconnectDescription": "実行中の PicoClaw セッションに再接続します。",
-        "reconnectBlocked": "再接続するには、PicoClaw にデバイスの制御権を与える必要があります。"
+        "reconnectDescription": "実行中の ZeroClaw セッションに再接続します。",
+        "reconnectBlocked": "再接続するには、ZeroClaw にデバイスの制御権を与える必要があります。"
       },
       "run": {
         "idle": "アイドル状態",
@@ -2653,13 +2777,44 @@
       "screenshot": "スクリーンショット"
     },
     "overlay": {
-      "locked": "PicoClaw がデバイスを制御しています。手動入力が一時停止されます。"
+      "locked": "ZeroClaw がデバイスを制御しています。手動入力が一時停止されます。"
+    },
+    "confirm": {
+      "title": "ZeroClaw が次の操作の許可を求めています",
+      "once": "今回のみ許可",
+      "chat": "このチャットで許可",
+      "deny": "拒否"
+    },
+    "tool": {
+      "screenshot": "スクリーンショットを撮影中",
+      "screenText": "画面上のテキストを読み取り中",
+      "actions": "接続先のコンピューターを操作中",
+      "generic": "{{name}} を使用中",
+      "type": "{{text}} を入力中",
+      "hotkey": "{{keys}} を押下中",
+      "click": "クリック中",
+      "doubleClick": "ダブルクリック中",
+      "move": "マウスを移動中",
+      "drag": "ドラッグ中",
+      "scroll": "スクロール中",
+      "wait": "待機中",
+      "hostStatus": "ホストの状態を確認中",
+      "power": "電源ボタンを操作中: {{action}}",
+      "wake": "Wake-on-LAN を送信中",
+      "media": "仮想ディスクを操作中",
+      "screenState": "画面の表示内容を確認中",
+      "waitScreen": "画面を待機中",
+      "hostSensors": "ホストのセンサーを読み取り中",
+      "capture": "画面キャプチャを操作中: {{action}}",
+      "serialSend": "コンソールに入力中",
+      "serialRead": "コンソールを読み取り中",
+      "notify": "通知を送信中"
     },
     "control": {
-      "picoclaw": "デバイス制御: PicoClaw",
-      "picoclawDescription": "PicoClaw はキーボードとマウスの入力を送信できます。手動入力が一時停止する場合があります。",
+      "picoclaw": "デバイス制御: ZeroClaw",
+      "picoclawDescription": "ZeroClaw はキーボードとマウスの入力を送信できます。手動入力が一時停止する場合があります。",
       "mcp": "デバイス制御: 外部 MCP",
-      "mcpDescription": "外部 MCP がデバイスに入力を送信できます。PicoClaw は入力の制御を引き継ぎません。",
+      "mcpDescription": "外部 MCP がデバイスに入力を送信できます。ZeroClaw は入力の制御を引き継ぎません。",
       "off": "デバイス制御: 手動 / AI なし",
       "offDescription": "AI はキーボードやマウスの入力を送信しません。手動操作は引き続き利用できます。",
       "transitioning": "デバイス制御: 切り替え中",
@@ -2669,25 +2824,25 @@
       "releasing": "Releasing...",
       "switching": "Switching...",
       "releasingLabel": "デバイス制御: 制御権を返却中",
-      "releasingDescription": "デバイスの制御権を返却しています。PicoClaw は入力の送信を停止しました。",
-      "granted": "PicoClaw 制御を付与しました",
-      "released": "PicoClaw 制御を解除しました",
-      "grantFailed": "PicoClaw 制御の付与に失敗しました",
-      "releaseFailed": "PicoClaw 制御の解除に失敗しました",
-      "grantConfirmTitle": "デバイス制御を PicoClaw に切り替えますか?",
+      "releasingDescription": "デバイスの制御権を返却しています。ZeroClaw は入力の送信を停止しました。",
+      "granted": "ZeroClaw 制御を付与しました",
+      "released": "ZeroClaw 制御を解除しました",
+      "grantFailed": "ZeroClaw 制御の付与に失敗しました",
+      "releaseFailed": "ZeroClaw 制御の解除に失敗しました",
+      "grantConfirmTitle": "デバイス制御を ZeroClaw に切り替えますか?",
       "grantConfirmDesc": "外部 MCP のデバイス書き込みは中断されます。"
     },
     "install": {
-      "install": "PicoClaw をインストールする",
-      "installing": "PicoClaw をインストールしています",
-      "success": "PicoClaw は正常にインストールされました",
-      "failed": "PicoClaw のインストールに失敗しました",
+      "install": "ZeroClaw をインストールする",
+      "installing": "ZeroClaw をインストールしています",
+      "success": "ZeroClaw は正常にインストールされました",
+      "failed": "ZeroClaw のインストールに失敗しました",
       "uninstalling": "ランタイムをアンインストールしています...",
       "uninstalled": "ランタイムは正常にアンインストールされました。",
       "uninstallFailed": "アンインストールに失敗しました。",
-      "requiredTitle": "PicoClaw がインストールされていません",
-      "requiredDescription": "PicoClaw ランタイムを開始する前に PicoClaw をインストールしてください。",
-      "progressDescription": "PicoClaw をダウンロードしてインストールしています。",
+      "requiredTitle": "ZeroClaw がインストールされていません",
+      "requiredDescription": "ZeroClaw ランタイムを開始する前に ZeroClaw をインストールしてください。",
+      "progressDescription": "ZeroClaw をダウンロードしてインストールしています。",
       "stages": {
         "preparing": "準備中",
         "downloading": "ダウンロード中",
@@ -2701,23 +2856,24 @@
     },
     "model": {
       "requiredTitle": "モデル構成が必要です",
-      "requiredDescription": "PicoClaw チャットを使用する前に、PicoClaw モデルを構成します。",
+      "requiredDescription": "ZeroClaw チャットを使用する前に、ZeroClaw モデルを構成します。",
       "docsTitle": "構成ガイド",
       "docsDesc": "サポートされているモデルとプロトコル",
       "menuLabel": "モデルの構成",
       "modelIdentifier": "モデル識別子",
       "modelIdentifierPlaceholder": "openai/gpt-5.4",
       "apiBase": "API Base URL",
-      "apiBasePlaceholder": "https://api.example.com/v1",
+      "apiBasePlaceholder": "省略するとプロバイダーの既定の URL を使用します",
       "apiKey": "API キー",
       "apiKeyPlaceholder": "モデルの API キーを入力してください",
       "apiKeyOptionalPlaceholder": "このローカルプロバイダーでは任意",
+      "apiKeyKeepPlaceholder": "現在のキーを保持するには空欄にしてください",
       "save": "保存",
       "saving": "保存中",
       "saved": "モデル構成が保存されました",
       "saveFailed": "モデル構成の保存に失敗しました",
-      "invalidNoKey": "モデル識別子と API Base URL は必須です",
-      "invalid": "モデル識別子、API Base URL、API キーは必須です",
+      "invalidNoKey": "モデル識別子（プロバイダー/モデル）を入力してください。",
+      "invalid": "モデル識別子（プロバイダー/モデル）と API キーを入力してください。",
       "hostTools": "NanoKVM 上のツール",
       "hostToolsHint": "NanoKVM 自体でのコマンド実行、ファイル書き込み、スケジュールされたコマンド。KVM ツール（画面、キーボード、マウス）はこれらなしで動作します。",
       "hostToolsWarning": "エージェントはホストの画面を読み取ります。画面上のテキストによって、NanoKVM 上で root としてコマンドを実行させられる可能性があります。信頼できるホストと作業でのみ有効にしてください。",
@@ -2726,8 +2882,8 @@
     },
     "uninstall": {
       "menuLabel": "アンインストール",
-      "confirmTitle": "PicoClaw のアンインストール",
-      "confirmContent": "PicoClaw をアンインストールしてもよろしいですか?これにより、実行可能ファイルとすべての構成ファイルが削除されます。",
+      "confirmTitle": "ZeroClaw のアンインストール",
+      "confirmContent": "ZeroClaw をアンインストールしてもよろしいですか?これにより、実行可能ファイルとすべての構成ファイルが削除されます。",
       "confirmOk": "アンインストール",
       "confirmCancel": "キャンセル"
     },
@@ -2735,7 +2891,7 @@
       "title": "履歴",
       "loading": "セッションを読み込み中...",
       "emptyTitle": "履歴はまだありません",
-      "emptyDescription": "以前の PicoClaw セッションがここに表示されます。",
+      "emptyDescription": "以前の ZeroClaw セッションがここに表示されます。",
       "loadFailed": "セッション履歴のロードに失敗しました",
       "deleteFailed": "セッションの削除に失敗しました",
       "deleteConfirmTitle": "セッションを削除します",
@@ -2745,17 +2901,17 @@
       "messageCount_other": "{{count}} メッセージ"
     },
     "config": {
-      "startRuntime": "PicoClaw を開始",
-      "stopRuntime": "PicoClaw を停止"
+      "startRuntime": "ZeroClaw を開始",
+      "stopRuntime": "ZeroClaw を停止"
     },
     "start": {
-      "enableConfirmTitle": "制御を PicoClaw に切り替えますか？",
-      "enableConfirmDesc": "PicoClaw を開始すると外部 MCP サービスが無効になります。",
-      "enableConfirmOk": "PicoClaw を開始",
+      "enableConfirmTitle": "制御を ZeroClaw に切り替えますか？",
+      "enableConfirmDesc": "ZeroClaw を開始すると外部 MCP サービスが無効になります。",
+      "enableConfirmOk": "ZeroClaw を開始",
       "enableConfirmCancel": "キャンセル",
-      "title": "PicoClaw を開始",
-      "description": "ランタイムを起動して、PicoClaw アシスタントの使用を開始します。",
-      "switchFromMCP": "Switch to PicoClaw and start",
+      "title": "ZeroClaw を開始",
+      "description": "ランタイムを起動して、ZeroClaw アシスタントの使用を開始します。",
+      "switchFromMCP": "Switch to ZeroClaw and start",
       "takeoverAndStart": "Take over and start"
     }
   },

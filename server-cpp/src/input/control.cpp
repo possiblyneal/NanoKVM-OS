@@ -1,6 +1,8 @@
 #include "input/control.hpp"
 
 #include "common/log.hpp"
+#include "common/oserr.hpp"
+#include "common/text.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -17,7 +19,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr auto manual_cooldown = std::chrono::seconds(2);
-constexpr Mode default_mode = Mode::picoclaw;
+constexpr Mode default_mode = Mode::agent;
 
 // controlmode.Manager.
 std::mutex state_mu;
@@ -47,50 +49,14 @@ Clock::time_point manual_until{};
 
 std::mutex write_lane;
 
-// Go's text of an errno (syscall.Errno.Error()): glibc's with a lower-case first letter.
-std::string errno_text(int e)
-{
-	std::string s = std::strerror(e);
-	if (!s.empty() && s[0] >= 'A' && s[0] <= 'Z' && !(s.size() > 1 && s[1] >= 'A' && s[1] <= 'Z')) s[0] = static_cast<char>(s[0] - 'A' + 'a');
-	return s;
-}
-
-std::string path_error(const char *op, const std::string &path, int e) { return std::string(op) + " " + path + ": " + errno_text(e); }
+using oserr::errno_text;
+using oserr::path_error;
 
 std::string trim_space(const std::string &s)
 {
 	auto a = s.find_first_not_of(" \t\r\n\v\f");
 	if (a == std::string::npos) return {};
 	return s.substr(a, s.find_last_not_of(" \t\r\n\v\f") - a + 1);
-}
-
-// strconv.Quote of short ASCII-ish text (the mode file's content).
-std::string go_quote(const std::string &s)
-{
-	static const char hex[] = "0123456789abcdef";
-	std::string out = "\"";
-	for (unsigned char c : s) {
-		switch (c) {
-		case '"': out += "\\\""; break;
-		case '\\': out += "\\\\"; break;
-		case '\n': out += "\\n"; break;
-		case '\r': out += "\\r"; break;
-		case '\t': out += "\\t"; break;
-		case '\v': out += "\\v"; break;
-		case '\f': out += "\\f"; break;
-		case '\a': out += "\\a"; break;
-		case '\b': out += "\\b"; break;
-		default:
-			if (c < 0x20 || c == 0x7f) {
-				out += "\\x";
-				out += hex[c >> 4];
-				out += hex[c & 15];
-			} else {
-				out += static_cast<char>(c);
-			}
-		}
-	}
-	return out + "\"";
 }
 
 WallClock::time_point to_wall(const struct timespec &ts)
@@ -149,7 +115,7 @@ std::string load_locked()
 	if (!mode) {
 		st.mode = Mode::off;
 		st.loaded = true;
-		st.last_error = "invalid AI control mode " + go_quote(text);
+		st.last_error = "invalid AI control mode " + text::quote(text);
 		cache_file_info(info);
 		return {};
 	}
@@ -337,7 +303,7 @@ const char *mode_name(Mode mode)
 {
 	switch (mode) {
 	case Mode::mcp: return "mcp";
-	case Mode::picoclaw: return "picoclaw";
+	case Mode::agent: return "agent";
 	default: return "off";
 	}
 }
@@ -346,7 +312,8 @@ std::optional<Mode> parse_mode(std::string_view name)
 {
 	if (name == "off") return Mode::off;
 	if (name == "mcp") return Mode::mcp;
-	if (name == "picoclaw") return Mode::picoclaw;
+	// "picoclaw": the name before the agent was ZeroClaw, still in /etc/kvm/ai-control.mode of older systems.
+	if (name == "agent" || name == "picoclaw") return Mode::agent;
 	return std::nullopt;
 }
 

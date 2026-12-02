@@ -175,6 +175,15 @@
       }
     },
     {
+      "name": "multipart-parser-c",
+      "path": "platform/sources.lock",
+      "pattern": "multipart-parser-c/archive/([0-9a-f]{40})\\.tar",
+      "kind": "github-commit",
+      "repo": "iafonov/multipart-parser-c",
+      "branch": "master",
+      "lock_entry": "multipart-parser-c"
+    },
+    {
       "name": "libwebsockets",
       "path": "platform/sources.lock",
       "pattern": "libwebsockets/archive/refs/tags/v([0-9.]+)\\.tar",
@@ -266,6 +275,15 @@
       "lock_entry": "libspng"
     },
     {
+      "name": "live555",
+      "path": "platform/sources.lock",
+      "pattern": "live\\.([0-9.]+)\\.tar\\.gz",
+      "kind": "index",
+      "url": "https://download.videolan.org/pub/contrib/live555/",
+      "upstream_pattern": "live\\.([0-9]{4}\\.[0-9]{2}\\.[0-9]{2})\\.tar\\.gz",
+      "lock_entry": "live555"
+    },
+    {
       "name": "curl",
       "path": "platform/sources.lock",
       "pattern": "curl-([0-9.]+)\\.tar\\.xz",
@@ -273,6 +291,15 @@
       "url": "https://curl.se/download/",
       "upstream_pattern": "curl-([0-9]+\\.[0-9]+\\.[0-9]+)\\.tar\\.xz",
       "lock_entry": "curl"
+    },
+    {
+      "name": "musl",
+      "path": "platform/sources.lock",
+      "pattern": "musl-([0-9.]+)\\.tar\\.gz",
+      "kind": "index",
+      "url": "https://musl.libc.org/releases/",
+      "upstream_pattern": "musl-([0-9]+\\.[0-9]+\\.[0-9]+)\\.tar\\.gz",
+      "lock_entry": "musl"
     },
     {
       "name": "ZeroTier One",
@@ -283,6 +310,18 @@
       "upstream_pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+)$",
       "pull_request": {
         "id": "zerotier",
+        "mode": "apkbuild-pin"
+      }
+    },
+    {
+      "name": "ZeroClaw",
+      "path": "firmware/alpine/packages/nanokvm-zeroclaw/APKBUILD",
+      "pattern": "^pkgver=([0-9.]+)$",
+      "kind": "github-tags",
+      "repo": "zeroclaw-labs/zeroclaw",
+      "upstream_pattern": "^v([0-9]+\\.[0-9]+\\.[0-9]+)$",
+      "pull_request": {
+        "id": "zeroclaw",
         "mode": "apkbuild-pin"
       }
     },

@@ -33,12 +33,17 @@ The frontend and script CI suites remain mandatory. RustDesk has a host `cargo t
 
 `Upstream dependency watch` runs daily at 05:23 UTC and supports manual dispatch. It reads pins from repository files without executing downloaded package code. It reports:
 
-- **Every entry in `platform/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, curl), Node, pnpm and Alpine minirootfs.
+- **Every entry in `platform/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, live555, curl), Node, pnpm and Alpine minirootfs.
 - **All direct frontend dependencies**, including dev dependencies and npm aliases, against registry `latest`, independently of cooldown or whether Dependabot can produce a lockfile update. Indirect frontend packages remain owned by Dependabot/security alerts. Unrecognized version ranges fail visibly instead of being skipped.
 - **Buildroot stable releases only**, including stable point releases. Selected recipes (binutils, musl, initramfs BusyBox, filesystem and host tools) follow that Buildroot release; master snapshots, release candidates and per-recipe development changes are not reported or proposed separately. GCC stable releases retain their independent check.
 - **All stock Alpine dependencies named in local APKBUILD `depends`/`makedepends`**, plus optional VPN packages and the core BusyBox and APK tools. Stable main/community availability is checked, for the optional VPN packages too. Installed device versions are not inspected.
 - **RustDesk stable protocol reference**, paired with the hbb_common submodule commit from that release (never hbb_common/main).
 - The vendor kernel reference.
+
+**musl:** the watch reports new musl releases. Alpine's patches in
+`platform/musl` (from aports `main/musl` of the Alpine branch) are followed
+by hand: a new Alpine musl revision means adding its patches
+(`firmware/alpine/packages/README.md`, "musl in place of Alpine's musl").
 
 **inih and miniz:** monitor published stable GitHub releases, resolving each
 release tag to its exact commit. Keep the existing post-release pins until a
@@ -50,7 +55,7 @@ commits and prereleases do not qualify as release updates.
 
 **tinyalsa cadence:** monitor commits on the upstream default branch quarterly, at 05:41 UTC on January 1, April 1, July 1 and October 1. Both reports and draft PR discovery skip tinyalsa in daily runs; the quarterly run checks only tinyalsa. Manual dispatch and CLI runs default to all sources; use --cadence daily or --cadence quarterly to select a group. Commits are tracked because upstream releases are infrequent.
 
-**PicoClaw monitoring is disabled:** neither the report nor the PR publisher queries its release channel. On-demand installation and updates use the application's latest-download URL.
+**ZeroClaw** is pinned in its add-on recipe (`firmware/alpine/packages/nanokvm-zeroclaw/APKBUILD`); the publisher proposes new upstream releases there, and its build profile is recorded again after an update (see the recipe's README).
 
 **Linux release policy:** the kernel.org feed is filtered to point releases `X.Y.Z` with `Z >= 1`. Initial series releases (both `X.Y` and `X.Y.0`) and release candidates are skipped. For example, `7.3` / `7.3.0` do not replace `7.2.11` as an update candidate, but `7.3.1` does. A series' first release can still be pinned by hand (a pin of `7.3` builds as `7.3.0`); the publisher then proposes `7.3.1` with the release name and kernel version moved together. This filter applies only to Linux; other components retain their own release policies. Kernel candidates also produce draft PRs through the separate kernel publisher described below, rather than native Dependabot.
 
@@ -111,7 +116,7 @@ There are two separate build inputs: Buildroot's BusyBox for the early-boot init
 3. Every explicitly selected Buildroot package has a monitored recipe or a declared feature relationship.
 4. Source-pin expressions resolve unambiguously; frontend dependency syntax is understood.
 
-The same contracts run in CI. Adding a new input without its monitor fails CI. New Python/Ruby/PHP/Maven manifest families also fail visibly until coverage is implemented.
+The same contracts run in CI (`Init scripts and tooling`) on every pull request and push to main. Adding a new input without its monitor fails CI. New Python/Ruby/PHP/Maven manifest families also fail visibly until coverage is implemented.
 
 This is comprehensive coverage of the declared inputs above, **not a claim to discover every upstream vulnerability or unversioned binary**. Transitive native recipes are maintained through Buildroot; the watcher does not independently audit every C library's upstream/CVEs. Vendor blobs follow their SDK source pins; local patches require review. Files that are not active manifests or build inputs are not tracked. Additions must be reflected in the coverage contracts.
 

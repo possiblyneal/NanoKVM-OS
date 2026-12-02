@@ -1,7 +1,9 @@
 #include "standby/core.hpp"
 
 #include "common/base64.hpp"
+#include "common/fs.hpp"
 #include "common/gojson.hpp"
+#include "common/text.hpp"
 #include "storage/go.hpp"
 
 #include <algorithm>
@@ -239,56 +241,6 @@ struct JsonReader {
 		}
 	}
 };
-
-// strconv.Quote (fmt %q): printable text as it is, Go escapes for quotes, backslashes, control characters and
-// invalid UTF-8 (non-printable code points beyond Latin-1 are not met here).
-std::string go_quote(std::string_view s)
-{
-	static const char hex[] = "0123456789abcdef";
-	std::string out = "\"";
-	auto byte_escape = [&](unsigned c) {
-		out += "\\x";
-		out += hex[c >> 4];
-		out += hex[c & 15];
-	};
-	for (std::size_t i = 0; i < s.size();) {
-		unsigned char c = static_cast<unsigned char>(s[i]);
-		if (c < 0x80) {
-			i++;
-			switch (c) {
-			case '"': out += "\\\""; break;
-			case '\\': out += "\\\\"; break;
-			case '\a': out += "\\a"; break;
-			case '\b': out += "\\b"; break;
-			case '\f': out += "\\f"; break;
-			case '\n': out += "\\n"; break;
-			case '\r': out += "\\r"; break;
-			case '\t': out += "\\t"; break;
-			case '\v': out += "\\v"; break;
-			default:
-				if (c < 0x20 || c == 0x7f) byte_escape(c);
-				else out += static_cast<char>(c);
-			}
-			continue;
-		}
-		std::size_t n = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
-		if (i + n > s.size() || !go::valid_utf8(s.substr(i, n))) {
-			byte_escape(c);
-			i++;
-			continue;
-		}
-		char32_t r = go::runes(s.substr(i, n))[0];
-		if (r >= 0x80 && r < 0xa0) {
-			out += "\\u00";
-			out += hex[(r >> 4) & 15];
-			out += hex[r & 15];
-		} else {
-			out += s.substr(i, n);
-		}
-		i += n;
-	}
-	return out + "\"";
-}
 
 bool fold_equal(std::string_view a, std::string_view b) { return go::equal_fold(a, b); }
 
@@ -707,7 +659,7 @@ Error ram_wpa(std::string_view data, std::string &out)
 		bool ok = false;
 		for (const char *a : allowed)
 			if (key == a) ok = true;
-		if (eq == std::string::npos || !ok) return "unsupported Wi-Fi standby setting " + go_quote(key);
+		if (eq == std::string::npos || !ok) return "unsupported Wi-Fi standby setting " + text::quote(key);
 		lines.push_back(line);
 	}
 	if (data.find("network={") == std::string_view::npos) return "no station Wi-Fi configuration";
@@ -973,28 +925,7 @@ bool magic_packet(std::string_view packet, std::string_view mac)
 
 // --- RAM root staging ----------------------------------------------------------------------------------------------
 
-Error mkdir_all(const std::string &path, unsigned mode)
-{
-	struct stat st{};
-	if (::stat(path.c_str(), &st) == 0) {
-		if (S_ISDIR(st.st_mode)) return "";
-		return go::path_error("mkdir", path, ENOTDIR);
-	}
-	std::size_t end = path.size();
-	while (end > 0 && path[end - 1] == '/') end--;
-	std::size_t j = end;
-	while (j > 0 && path[j - 1] != '/') j--;
-	if (j > 1) {
-		std::string parent = path.substr(0, j - 1);
-		if (Error e = mkdir_all(parent, mode); !e.empty()) return e;
-	}
-	if (::mkdir(path.c_str(), mode) != 0) {
-		int err = errno;
-		if (::lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return "";
-		return go::path_error("mkdir", path, err);
-	}
-	return "";
-}
+using fs::mkdir_all;
 
 Error copy_file(const std::string &src, const std::string &dst, unsigned mode)
 {

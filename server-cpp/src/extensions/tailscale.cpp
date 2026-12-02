@@ -1,10 +1,10 @@
 #include "extensions/tailscale.hpp"
 
+#include "common/json_read.hpp"
 #include "common/log.hpp"
+#include "common/oserr.hpp"
 #include "extensions/vpn.hpp"
 #include "osupdate/apkpkg.hpp"
-#include "osupdate/godecode.hpp"
-#include "osupdate/goerr.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -163,39 +163,37 @@ std::string cli_logout()
 	return command(command_timeout, {tailscale_path, "logout"});
 }
 
-// TsStatus from JSON as encoding/json fills it: false on a type error.
-bool decode_status(const godecode::Value &doc, TsStatus &s)
-{
-	using K = godecode::Value::Kind;
-	bool good = true;
-	auto object = [&](const godecode::Value &v, const std::function<void(const std::string &, const godecode::Value &)> &f) {
-		if (v.kind == K::null) return;
-		if (v.kind != K::object) {
-			good = false;
-			return;
-		}
-		for (const auto &[k, m] : v.members) f(k, m);
+struct StatusJson {
+	struct Node {
+		std::optional<std::string> HostName;
+		std::optional<std::vector<std::optional<std::string>>> TailscaleIPs;
 	};
-	object(doc, [&](const std::string &k, const godecode::Value &v) {
-		if (godecode::key_matches(k, "BackendState")) {
-			good = godecode::get(v, s.backend_state) && good;
-		} else if (godecode::key_matches(k, "Self")) {
-			object(v, [&](const std::string &k2, const godecode::Value &v2) {
-				if (godecode::key_matches(k2, "HostName")) {
-					good = godecode::get(v2, s.host_name) && good;
-				} else if (godecode::key_matches(k2, "TailscaleIPs")) {
-					std::optional<std::vector<std::string>> ips;
-					if (!godecode::get_strings(v2, ips)) good = false;
-					s.ips = ips ? *ips : std::vector<std::string>{};
-				}
-			});
-		} else if (godecode::key_matches(k, "CurrentTailnet")) {
-			object(v, [&](const std::string &k2, const godecode::Value &v2) {
-				if (godecode::key_matches(k2, "Name")) good = godecode::get(v2, s.tailnet) && good;
-			});
-		}
-	});
-	return good;
+	struct Tailnet {
+		std::optional<std::string> Name;
+	};
+	std::optional<std::string> BackendState;
+	std::optional<Node> Self;
+	std::optional<Tailnet> CurrentTailnet;
+};
+
+std::optional<TsStatus> decode_status(std::string_view json_text, std::string &error)
+{
+	std::optional<StatusJson> response;
+	if (!json::read_checked(response, json_text)) {
+		error = "invalid Tailscale status JSON";
+		return std::nullopt;
+	}
+	TsStatus status;
+	if (!response) return status;
+	if (response->BackendState) status.backend_state = std::move(*response->BackendState);
+	if (response->Self) {
+		auto &node = *response->Self;
+		if (node.HostName) status.host_name = std::move(*node.HostName);
+		if (node.TailscaleIPs)
+			for (auto &ip : *node.TailscaleIPs) status.ips.push_back(std::move(ip).value_or(""));
+	}
+	if (response->CurrentTailnet && response->CurrentTailnet->Name) status.tailnet = std::move(*response->CurrentTailnet->Name);
+	return status;
 }
 
 const std::string status_url = "http://local-tailscaled.sock/localapi/v0/status?peers=false";
@@ -208,7 +206,7 @@ std::optional<TsStatus> local_status(std::string &error, bool &unreachable)
 	auto get_error = [&](const std::string &e) { return "Get \"" + status_url + "\": " + e; };
 	int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) {
-		error = get_error("dial unix " + local_api_socket + ": socket: " + goerr::errno_text(errno));
+		error = get_error("dial unix " + local_api_socket + ": socket: " + oserr::errno_text(errno));
 		return std::nullopt;
 	}
 	sockaddr_un addr{};
@@ -217,7 +215,7 @@ std::optional<TsStatus> local_status(std::string &error, bool &unreachable)
 	if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) != 0) {
 		int e = errno;
 		::close(fd);
-		std::string dial = "dial unix " + local_api_socket + ": connect: " + goerr::errno_text(e);
+		std::string dial = "dial unix " + local_api_socket + ": connect: " + oserr::errno_text(e);
 		if (e == ENOENT || e == ECONNREFUSED) {
 			unreachable = true;
 			error = get_error("tailscaled is not reachable: " + dial);
@@ -283,14 +281,7 @@ std::optional<TsStatus> local_status(std::string &error, bool &unreachable)
 		body = joined;
 	}
 	if (body.size() > (4u << 20)) body.resize(4u << 20);
-	auto doc = godecode::decode_first(body, error);
-	if (!doc) return std::nullopt;
-	TsStatus s;
-	if (!decode_status(*doc, s)) {
-		error = "json: cannot unmarshal into Go value of type tailscale.TsStatus";
-		return std::nullopt;
-	}
-	return s;
+	return decode_status(body, error);
 }
 
 std::optional<TsStatus> cli_status(std::string &error)
@@ -310,14 +301,7 @@ std::optional<TsStatus> cli_status(std::string &error)
 		error = "unknown output";
 		return std::nullopt;
 	}
-	auto doc = godecode::unmarshal(r.out.substr(brace), error);
-	if (!doc) return std::nullopt;
-	TsStatus s;
-	if (!decode_status(*doc, s)) {
-		error = "json: cannot unmarshal into Go value of type tailscale.TsStatus";
-		return std::nullopt;
-	}
-	return s;
+	return decode_status(std::string_view(r.out).substr(brace), error);
 }
 
 // Status: the local API, and the CLI only when the API gives no usable answer.

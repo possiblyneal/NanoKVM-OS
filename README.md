@@ -133,13 +133,13 @@ ATX power/reset controls are available on supported boards. **Wake-on-LAN** incl
 | --- | --- |
 | **[RustDesk](https://github.com/rustdesk/rustdesk)** | Part of NanoKVM OS, off until switched on in Services → RustDesk. Share the captured HDMI display and USB input using the official RustDesk servers or your own; temporary/permanent passwords, H.264/H.265, direct/relay TCP, and WebRTC whenever the client offers it. Based on the RustDesk 1.5 protocol. |
 | **[Computer sensors](docs/HOST-SENSORS.md)** | Part of NanoKVM OS, off until a connection is chosen in Services → Computer sensors. Agents for Windows and Linux send the managed computer's temperatures, voltages, fan speeds and power over USB; the readings appear on that page. |
-| **[Screen text and screen models](tpu/README.md)** | The screen model, part of NanoKVM OS, recognizes Windows stop screens and kernel panics for crash-screen notifications, which are off until enabled. OCR models for Latin, Cyrillic or Chinese text are downloaded on request in AI → Text recognition and read the remote screen (toolbar, MCP and PicoClaw). |
-| **[PicoClaw](https://github.com/sipeed/picoclaw)** | Install the official latest RISC-V release from AI → PicoClaw, then configure the model, API key and endpoint there for remote-control or general-assistant use; remove it from the PicoClaw panel. |
+| **[Screen text and screen models](tpu/README.md)** | The screen model, part of NanoKVM OS, recognizes Windows stop screens and kernel panics for crash-screen notifications, which are off until enabled. OCR models for Latin, Cyrillic or Chinese text are downloaded on request in AI → Text recognition and read the remote screen (toolbar, MCP and ZeroClaw). |
+| **[ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)** | An AI agent that operates the remote host through the screen, keyboard and mouse. Install the optional `nanokvm-zeroclaw` add-on from AI → ZeroClaw, then choose the model (provider/model, API key, optional API base) there and chat in the side panel. The agent's only tools are the NanoKVM's screenshot, input and screen-text tools; the key stays on the NanoKVM. |
 | **[acme.sh](https://github.com/acmesh-official/acme.sh)** | Install on demand in Settings → System → Security, where its HTTPS certificates are configured. Issue and renew certificates through ACME using HTTP-01 or DNS-01 with supported DNS providers; renewed certificates take effect without restarting the service. |
 
 RustDesk can forward USB audio. The capture runs at the frame rate a connected RustDesk client asks for (30 FPS unless set higher in the client), for every viewer while that client is connected. The integration does not include clipboard, file transfer, terminal, chat or ATX control. Its [packages and corresponding sources](https://github.com/dormancygrace/NanoKVM-OS/releases?q=nanokvm-rustdesk) are published independently of OS releases, as are the computer sensors and the TPU models: a new version reaches devices with the next package update, without waiting for a new NanoKVM OS version.
 
-PicoClaw is downloaded from its upstream release, **not packaged as a NanoKVM APK**. An **MCP endpoint** with enable/disable and API-key controls is also available under **AI → MCP** for external AI clients.
+ZeroClaw is built from its pinned release for the NanoKVM ([recipe and build profile](firmware/alpine/packages/nanokvm-zeroclaw/README.md)) and published like the other add-ons. An **MCP endpoint** with enable/disable and API-key controls is also available under **AI → MCP** for external AI clients.
 
 ### ⚙️ System controls and everyday tools
 
@@ -194,7 +194,7 @@ Receiver-specific features, including higher resolutions and programmable EDID, 
 
 The [latest SD image page](https://dormancygrace.github.io/NanoKVM-OS/latest-image/) always points to the newest published image. An application-only release does not replace it.
 
-1. Open that page and download the image ZIP and `SHA256SUMS` from the same image release.
+1. Open that page and download the image ZIP and its checksum manifest from the same release.
 2. Verify the ZIP checksum, extract the `.img` and flash it to an SD card of at least **1 GB** (**2 GB or larger** recommended). Flashing replaces the card's existing installation and data.
 3. Boot NanoKVM, allow automatic board selection and its restart to finish, then open `https://DEVICE-IP/`.
 4. Sign in with **admin / admin** and set a new password when prompted. For the administrator, this also sets the Linux root password used by SSH. SSH is disabled by default.
@@ -252,7 +252,7 @@ platform/build.sh -d
 
 `-d` generates **local test signing keys**. Official release builds require the maintainer's ECDSA key; test-signed packages are not official updates. See [build and signing instructions](platform/README.md).
 
-The platform uses **Linux 7.3.6**, **U-Boot 2026.10**, **OpenSBI 1.9** and a **GCC 16.2 / T-Head C906** toolchain built with **Buildroot 2026.08.2**. Kernel/modules use `-O3` without LTO; native userspace uses the reviewed scalar `-O2` profile. The server is C++ (`server-cpp/`, the same toolchain and profile), and web builds use **Node.js 26 LTS**. Ordinary userspace comes from official Alpine repositories; NanoKVM packages provide **OpenSSL 3.5.9 LTS** with the C906 `-O3` profile, the zlib-compatible zlib-ng library, exfatprogs, lolcat and BusyBox devmem.
+The platform uses **Linux 7.3.6**, **U-Boot 2026.10**, **OpenSBI 1.9** and a **GCC 16.2 / T-Head C906** toolchain built with **Buildroot 2026.08.2**. Kernel/modules use `-O3` without LTO; native userspace uses the reviewed scalar `-O2` profile. The server is C++ (`server-cpp/`, the same toolchain and profile), and web builds use **Node.js 26 LTS**. Ordinary userspace comes from official Alpine repositories; NanoKVM packages provide **OpenSSL 3.5.10 LTS** with the C906 `-O3` profile, the zlib-compatible zlib-ng library, exfatprogs, lolcat and BusyBox devmem.
 
 Pinned platform inputs and the web lockfile fix their respective source versions. Alpine 3.24 repositories continue receiving updates, so later builds can install newer Alpine packages; the build records them in `release/installed-packages.txt`.
 
@@ -262,7 +262,7 @@ Pinned platform inputs and the web lockfile fix their respective source versions
 | `addons/` | Packages released on their own (RustDesk, computer sensors, OCR and screen models), with their source and packaging |
 | `support/` | Native media/board integration and device tools (`kvm_system`, MMF, `nanokvm_update_edid`) |
 | `tpu/` | TPU runtime integration and the OCR and screen-crash programs |
-| `kvmapp/` | Init scripts and PicoClaw agent files |
+| `kvmapp/` | Init scripts and the AI agent's instructions |
 | `firmware/` | Alpine recipes, OpenRC integration, retained SDK inputs and board support |
 | `platform/`, `scripts/` | Pinned platform build, patches, packaging and image generation |
 | `tests/` | Host-side tests |
@@ -289,7 +289,7 @@ Testing, bug reports, translations and code contributions are just as valuable; 
 
 ## ❤️ Credits and licenses
 
-Built on the work of [Sipeed](https://github.com/sipeed/NanoKVM), [SOPHGO](https://github.com/sophgo), [Milk-V](https://github.com/milkv-duo), Alpine, Linux, Buildroot, Go and [Pion](https://github.com/pion), with thanks to the contributors and hardware testers.
+Built on the work of [Sipeed](https://github.com/sipeed/NanoKVM), [SOPHGO](https://github.com/sophgo), [Milk-V](https://github.com/milkv-duo), Alpine, Linux, Buildroot, [libwebsockets](https://github.com/warmcat/libwebsockets) and [libdatachannel](https://github.com/paullouisageneau/libdatachannel), with thanks to the contributors and hardware testers.
 
 Special thanks to **[iPXE](https://github.com/ipxe/ipxe)** for the network bootloader and official boot images, including UEFI Secure Boot support, and to **[netboot.xyz](https://github.com/netbootxyz/netboot.xyz)** for the network boot menus, operating system installers and recovery tools that make our [Network boot feature](docs/NETBOOT.md) possible.
 

@@ -2,11 +2,12 @@
 """The version of the next release, for the Release workflow's button.
 
   main selects 5.x and v4 selects 4.x. Patch and minor advance within
-  the selected major. The first release of a major is X.0.0.
+  the selected major. The first stable release uses the declared stable baseline for that major,
+  or X.0.0 when the baseline belongs to another line or is a prerelease.
   A release/X.Y branch can only patch that specific minor line.
 
 Drafts reserve versions. Stable ignores beta releases. --channel beta uses
-the next stable base with -beta.N tags and _betaN APK versions; final stable
+the next stable base with -beta first, then -beta.N tags and matching APK versions; final stable
 supersedes its betas. Each channel follows its newest line, so a beta for an
 older target is refused once a newer beta exists. SD images use the OS release
 version; their presence and historical names do not affect version selection.
@@ -23,29 +24,31 @@ import sys
 from release_assets import newer_public_os
 
 RELEASE = re.compile(r'v(\d+)\.(\d+)\.(\d+)')
-BETA = re.compile(r'v(\d+)\.(\d+)\.(\d+)-beta\.([1-9][0-9]*)')
+BETA = re.compile(r'v(\d+)\.(\d+)\.(\d+)-beta(?:\.([1-9][0-9]*))?')
 BRANCH = re.compile(r'release/(\d+)\.(\d+)')
 
 
-def next_release(releases, kind, ref, channel='stable'):
+def next_release(releases, kind, ref, channel='stable', baseline=''):
     if channel not in ('stable', 'beta'):
         raise ValueError('unknown release channel')
     stable = [r for r in releases if not r.get('prerelease') and not BETA.fullmatch(r['tag_name'])]
     if channel == 'beta':
-        result = next_release(stable, kind, ref)
+        result = next_release(stable, kind, ref, baseline=baseline)
         target = result['version']
         base = tuple(map(int, RELEASE.fullmatch(target).groups()))
-        if any(tuple(map(int, m.groups()[:3])) > base for r in releases
+        if base[0] == 4:
+            raise ValueError('v4 publishes stable updates to the legacy channel only')
+        if any(int(m[1]) == base[0] and tuple(map(int, m.groups()[:3])) > base for r in releases
                if (m := BETA.fullmatch(r['tag_name']))):
             raise ValueError('a newer beta target already exists; use its release line')
         candidates = [r for r in releases if (m := BETA.fullmatch(r['tag_name']))
                       and 'v' + '.'.join(m.groups()[:3]) == target]
-        number = max((int(BETA.fullmatch(r['tag_name'])[4]) for r in candidates), default=0) + 1
+        number = max((int(BETA.fullmatch(r['tag_name'])[4] or 0) for r in candidates), default=-1) + 1
         published = [r for r in candidates if not r['draft']]
         if published:
-            result['previous'] = max(published, key=lambda r: int(BETA.fullmatch(r['tag_name'])[4]))['tag_name']
-        result['version'] += f'-beta.{number}'
-        result['apk_version'] += f'_beta{number}'
+            result['previous'] = max(published, key=lambda r: int(BETA.fullmatch(r['tag_name'])[4] or 0))['tag_name']
+        result['version'] += f'-beta.{number}' if number else '-beta'
+        result['apk_version'] += f'_beta{number}' if number else '_beta'
         return result
     releases = stable
     versions = [tuple(map(int, m.groups())) for r in releases if (m := RELEASE.fullmatch(r['tag_name']))]
@@ -56,13 +59,15 @@ def next_release(releases, kind, ref, channel='stable'):
             _, minor, patch = max(line)
             version = (major, minor, patch + 1) if kind == 'patch' else (major, minor + 1, 0)
         else:
-            version = (major, 0, 0)
+            initial = RELEASE.fullmatch(baseline)
+            version = (tuple(map(int, initial.groups())) if initial and int(initial[1]) == major
+                       else (major, 0, 0))
     elif m := BRANCH.fullmatch(ref):
         if kind != 'patch':
             raise ValueError('a release branch takes patch releases only')
         branch = tuple(map(int, m.groups()))
         line = [v for v in versions if v[:2] == branch]
-        newer = [v for v in versions if v[:2] > branch]
+        newer = [v for v in versions if v[0] == branch[0] and v[:2] > branch]
         if newer:
             raise ValueError(f'v{".".join(map(str, max(newer)))} is released already; devices follow the '
                              'newest line, so they would never receive a patch of an older one')
@@ -112,6 +117,7 @@ def with_pages(releases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--baseline', default='', help='declared OS version from release.env')
     parser.add_argument('--channel', choices=('stable', 'beta'), default='stable')
     parser.add_argument('--kind', choices=('patch', 'minor'), required=True)
     parser.add_argument('--ref', required=True)
@@ -122,9 +128,11 @@ def main():
         releases = json.load(sys.stdin)
         if args.pages:
             releases = with_pages(releases)
-        values = next_release(releases, args.kind, args.ref, args.channel)
+        values = next_release(releases, args.kind, args.ref, args.channel, args.baseline)
         if args.packages_only:
-            head = newer_public_os(releases, values['version'], include_beta=args.channel == 'beta')
+            line = values['version'].split('.')[0] + '.'
+            head = newer_public_os([r for r in releases if r['tag_name'].startswith(line)],
+                                   values['version'], include_beta=args.channel == 'beta')
             if head:
                 raise ValueError(f"{values['version']} cannot advance the {args.channel} feed past {head}; "
                                  "disable packages_only and publish a regular maintenance release")

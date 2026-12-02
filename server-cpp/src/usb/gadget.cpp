@@ -1,7 +1,7 @@
 #include "usb/gadget.hpp"
 
+#include "common/fs.hpp"
 #include "common/log.hpp"
-#include "usb/gojson_read.hpp"
 #include "usb/gotext.hpp"
 
 #include <openssl/evp.h>
@@ -120,19 +120,7 @@ std::string sync_dir(const std::string &dir)
 }
 
 // os.MkdirAll(dir, 0755).
-std::string mkdir_all(const std::string &dir)
-{
-	struct stat st{};
-	if (::stat(dir.c_str(), &st) == 0) {
-		if (S_ISDIR(st.st_mode)) return {};
-		return "mkdir " + dir + ": not a directory";
-	}
-	std::string parent = dir_of(dir);
-	if (parent != dir && parent != "/" && parent != ".")
-		if (auto e = mkdir_all(parent); !e.empty()) return e;
-	if (::mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) return path_error("mkdir", dir, errno);
-	return {};
-}
+std::string mkdir_all(const std::string &dir) { return fs::mkdir_all(dir, 0755); }
 
 // Joins errors as errors.Join does: one per line.
 std::string join_errors(const std::vector<std::string> &errors)
@@ -804,8 +792,7 @@ std::string RoleStore::set(const std::string &role) const
 	return {};
 }
 
-std::string verify_role_at(const std::string &role_glob, const std::string &gadget, const std::string &role,
-                           const Composition &s)
+std::string verify_controller_role_at(const std::string &role_glob, const std::string &role)
 {
 	std::string want = role == "host" ? "host" : "device";
 	std::vector<std::string> paths;
@@ -823,6 +810,13 @@ std::string verify_role_at(const std::string &role_glob, const std::string &gadg
 		if (got == "none") got = "device";
 		if (got != want) return "the USB controller is a " + got + ", not a " + want;
 	}
+	return {};
+}
+
+std::string verify_role_at(const std::string &role_glob, const std::string &gadget, const std::string &role,
+                           const Composition &s)
+{
+	if (auto e = verify_controller_role_at(role_glob, role); !e.empty()) return e;
 	std::string udc;
 	if (auto e = read_file(gadget + "/UDC", udc); !e.empty()) return e;
 	bool bound = !gotext::trim_space(udc).empty();

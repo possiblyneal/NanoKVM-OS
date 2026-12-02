@@ -163,6 +163,15 @@
     "openvpnUpConfirm": "启用 {{name}}？",
     "openvpnUpDescription": "OpenVPN 配置文件可能将所有流量经由隧道发送（redirect-gateway）。若如此，本页面可能失去连接。"
   },
+  "overview": {
+    "host": {
+      "title": "主机",
+      "powerStatus": "电源状态",
+      "poweredOn": "已开机",
+      "poweredOff": "已关机",
+      "unknown": "未知"
+    }
+  },
   "dashboard": {
     "title": "仪表盘",
     "live": "页面打开期间实时更新",
@@ -543,6 +552,7 @@
     "dropdownFrench": "法语",
     "dropdownRussian": "俄语",
     "dropdownSpanish": "西班牙语",
+    "dropdownJapanese": "日语 (JIS)",
     "sequences": {
       "title": "按键序列",
       "tips": "由 NanoKVM 以固定时序按下；此标签页必须持有输入控制权。",
@@ -1105,7 +1115,7 @@
       "regenerateConfirmTitle": "重新生成 MCP API key？",
       "regenerateConfirmDesc": "当前 key 将立即失效。",
       "enableConfirmTitle": "启用外部 MCP 控制？",
-      "enableConfirmDesc": "启用 MCP 将停止 PicoClaw，并关闭当前活动的 PicoClaw 会话。",
+      "enableConfirmDesc": "启用 MCP 将停止 ZeroClaw，并关闭当前活动的 ZeroClaw 会话。",
       "hostControl": "电源、虚拟介质和网络唤醒",
       "hostControlDesc": "同时允许 MCP 客户端按下主机的电源和复位按钮、在虚拟磁盘上挂载镜像以及发送网络唤醒（Wake-on-LAN）",
       "hostControlConfirmTitle": "允许 MCP 客户端控制主机？",
@@ -1671,6 +1681,7 @@
         "countryNeededTitle": "请选择 Wi-Fi 国家/地区",
         "countryNeeded": "5 GHz 接入点需要设置允许它的国家/地区。在选择之前，接入点将在 2.4 GHz 上运行。",
         "countryNoChannels": "当前 Wi-Fi 国家/地区不允许接入点使用 5 GHz 信道，因此它在 2.4 GHz 上运行。如果设备位于其他地方，请选择所在国家/地区。",
+        "countryUnsetClient": "未设置国家时，5 GHz 信道只能被动监听，因此连接 5 GHz 网络可能失败并回落到 2.4 GHz。",
         "scan": "扫描网络",
         "scanFailed": "无法扫描网络，请重试。",
         "availableNetworks": "可用网络",
@@ -1711,7 +1722,15 @@
         "joinConfirm": "加入 {{ssid}}？",
         "joinOverWifi": "此页面通过 Wi-Fi 访问。加入其他网络会断开此连接；之后设备将在新网络中、以新网络分配的地址响应。",
         "autoConnect": "自动连接",
-        "savedTag": "已保存"
+        "savedTag": "已保存",
+        "advanced": "高级",
+        "wifi5": "Wi-Fi 5 (802.11ac)",
+        "wifi5Hint": "关闭：Wi-Fi 以 Wi-Fi 4 (802.11n) 连接。",
+        "wifi6": "Wi-Fi 6 (802.11ax)",
+        "wifi6Hint": "需要 Wi-Fi 5。AIC8801 芯片上默认关闭：其 Wi-Fi 6 连接会停顿数秒，导致视频卡住。",
+        "standardsConfirm": "更改 Wi-Fi 标准？",
+        "standardsRestart": "Wi-Fi 驱动将重新加载，Wi-Fi 会在几秒内重新连接。",
+        "standardsPending": "已保存；下次加载 Wi-Fi 驱动时生效。"
       },
       "wifiSaved": {
         "title": "已保存的网络",
@@ -2311,16 +2330,112 @@
       "screenText": {
         "title": "文字识别",
         "enabled": "文字识别",
-        "enabledDescription": "开启后，屏幕上方的按钮可以读取屏幕上的文字，MCP 和 PicoClaw 也可以读取。关闭后，它们都无法读取。",
+        "enabledDescription": "开启后，屏幕上方的按钮可以读取屏幕上的文字，MCP 和 ZeroClaw 也可以读取。关闭后，它们都无法读取。",
         "switchFailed": "无法保存设置"
       },
+      "tools": {
+        "title": "工具",
+        "description": "选择每个 AI 客户端可以使用的工具。ZeroClaw 是内置助手；MCP 是使用 MCP 密钥连接的任何外部客户端。关闭的工具不会提供给该客户端，即使它请求也会被拒绝。选择“询问”时，ZeroClaw 可以使用该工具，但每次使用前都会在聊天中征求你的同意。",
+        "agentRestart": "对 ZeroClaw 的更改从下一个任务开始生效；正在运行的任务会被停止。",
+        "reset": "默认值",
+        "saveFailed": "无法保存设置",
+        "loadFailed": "无法读取工具列表",
+        "unavailable": "此设备当前不可用。",
+        "damaged": "无法读取已保存的选择，因此所有工具均已关闭。请按“默认值”重新保存，之后即可更改各个工具。",
+        "unknown": "保存失败，之后也无法读取已保存的选项，因此开关显示的可能不是实际生效的状态。请重新读取后再继续。",
+        "readAgain": "重新读取",
+        "hostControlOff": "只有在“{{name}}”开启时，MCP 客户端才能使用此工具（设置 > AI > MCP 服务）。",
+        "choices": {
+          "allow": "允许",
+          "ask": "询问",
+          "deny": "关闭"
+        },
+        "clients": {
+          "agent": "ZeroClaw",
+          "mcp": "MCP"
+        },
+        "groups": {
+          "other": {
+            "title": "其他",
+            "description": "此页面没有对应分组的工具。"
+          },
+          "view": {
+            "title": "查看",
+            "description": "查看计算机的屏幕和状态。计算机上不会有任何改动。"
+          },
+          "input": {
+            "title": "键盘和鼠标",
+            "description": "输入文字、按键和使用鼠标，与你在此页面上的操作相同。仅在该客户端的 AI 控制模式下有效。"
+          },
+          "power": {
+            "title": "电源",
+            "description": "开启或关闭计算机、重新启动或使其进入睡眠。计算机上未保存的工作可能会丢失。"
+          },
+          "media": {
+            "title": "虚拟硬盘",
+            "description": "更改计算机在 NanoKVM 虚拟 USB 硬盘中看到的内容。"
+          },
+          "console": {
+            "title": "串口控制台",
+            "description": "通过 USB 串口使用计算机的文本控制台。需要 USB 配置中的串口功能，以及计算机上该端口的控制台。"
+          },
+          "device": {
+            "title": "NanoKVM",
+            "description": "更改或使用的是 NanoKVM 本身，而不是计算机。"
+          }
+        },
+        "names": {
+          "screenshot": "截图",
+          "screen_text": "屏幕文字",
+          "host_status": "主机状态",
+          "type_text": "输入文字",
+          "press_keys": "按键",
+          "click_mouse": "单击",
+          "move_mouse": "移动指针",
+          "drag_mouse": "拖动",
+          "scroll_mouse": "滚动",
+          "press_media_key": "媒体键",
+          "power": "电源和复位按钮",
+          "press_system_key": "Power、Sleep 和 Wake 键",
+          "wake_on_lan": "Wake-on-LAN",
+          "virtual_media": "虚拟硬盘",
+          "screen_state": "屏幕状态",
+          "wait_for_screen": "等待屏幕",
+          "host_sensors": "主机传感器",
+          "capture": "屏幕采集",
+          "serial_console": "串口控制台",
+          "notify_user": "通知用户"
+        },
+        "details": {
+          "screenshot": "屏幕的图片。",
+          "screen_text": "在设备上识别出的屏幕文字。需要文字识别。",
+          "host_status": "电源、视频信号和键盘指示灯，不含图片。",
+          "type_text": "输入一段短文字。",
+          "press_keys": "按下一个键或快捷键。",
+          "click_mouse": "单击鼠标按键。",
+          "move_mouse": "移动指针。",
+          "drag_mouse": "按住按键拖动：选择文字、移动窗口。",
+          "scroll_mouse": "滚动鼠标滚轮。",
+          "press_media_key": "播放、音量、亮度和浏览器按键。",
+          "power": "通过 ATX 连接按下计算机的电源或复位按钮。",
+          "press_system_key": "按下键盘上的 Power、Sleep 或 Wake Up 键。",
+          "wake_on_lan": "向 NanoKVM 所在网络中的计算机发送唤醒数据包。",
+          "virtual_media": "列出磁盘镜像，并挂载或弹出其中一个。",
+          "screen_state": "无需图片即可区分桌面、停止错误屏幕、文本控制台、空白屏幕和固件屏幕。",
+          "wait_for_screen": "等待屏幕发生变化或停止变化，而不是反复截图。",
+          "host_sensors": "来自计算机上传感器代理的温度、风扇和负载。",
+          "capture": "开启或关闭屏幕采集。关闭后，所有观看者的视频都会结束。",
+          "serial_console": "通过 USB 串口在计算机的文本控制台中输入并读取应答。若控制台已登录，这将在计算机上执行命令。",
+          "notify_user": "通过你的通知渠道（设置 > 通知）向你发送通知，例如在耗时较长的任务结束时。"
+        }
+      },
       "picoclaw": {
-        "notInstalled": "未安装 PicoClaw。",
+        "notInstalled": "未安装 ZeroClaw。",
         "model": "模型",
         "noModel": "尚未配置模型",
         "openChat": "打开聊天",
         "changeModel": "更换模型",
-        "changeModelDescription": "保存后不再显示 API 密钥和基础地址：更换模型时请填写全部三项。"
+        "changeModelDescription": "已保存的 API 密钥不会显示。留空即可保留当前密钥。"
       }
     },
     "schedule": {
@@ -2406,12 +2521,14 @@
         "power": "主机电源",
         "hdmi": "HDMI 信号",
         "security": "登录",
-        "screen": "屏幕上的崩溃"
+        "screen": "屏幕上的崩溃",
+        "agent": "助手消息"
       },
       "eventHint": {
         "power": "主机被开启或关闭；需要启用 ATX 控制并连接电源指示灯。",
         "hdmi": "画面丢失或恢复，包括主机关闭显示器时；仅在视频采集运行时检测。",
-        "security": "登录失败后被封锁的地址、IPMI 登录尝试过多、从新地址登录。"
+        "security": "登录失败后被封锁的地址、IPMI 登录尝试过多、从新地址登录。",
+        "agent": "AI 助手通过其通知工具发送的内容，前提是该工具已被允许（设置 > AI > 工具）。"
       },
       "field": {
         "token": "令牌",
@@ -2496,6 +2613,7 @@
         "security_new-address": "从新地址登录",
         "screen_bsod": "蓝屏",
         "screen_panic": "Kernel panic",
+        "agent_message": "助手消息",
         "test": "测试消息"
       },
       "provider": {
@@ -2594,10 +2712,14 @@
     }
   },
   "picoclaw": {
+    "page": {
+      "open": "在单独页面中打开",
+      "openScreen": "打开远程屏幕"
+    },
     "moreActions": "更多操作",
-    "title": "PicoClaw 助手",
-    "empty": "打开面板并发送任务后，PicoClaw 会开始工作。",
-    "inputPlaceholder": "描述你希望 PicoClaw 执行的操作",
+    "title": "ZeroClaw 助手",
+    "empty": "打开面板并发送任务后，ZeroClaw 会开始工作。",
+    "inputPlaceholder": "描述你希望 ZeroClaw 执行的操作",
     "newConversation": "新对话",
     "processing": "正在处理中...",
     "agent": {
@@ -2610,27 +2732,29 @@
       "label": "智能体角色"
     },
     "send": "发送",
+    "stop": "停止任务",
     "cancel": "取消",
     "status": {
       "connecting": "正在连接 Gateway...",
-      "connected": "PicoClaw 会话已连接",
-      "disconnected": "PicoClaw 会话已关闭",
+      "connected": "ZeroClaw 会话已连接",
+      "disconnected": "ZeroClaw 会话已关闭",
       "stopped": "已发送停止请求",
-      "runtimeStarted": "PicoClaw 运行时已启动",
-      "runtimeStartFailed": "启动 PicoClaw 运行时失败",
-      "runtimeStopped": "PicoClaw 运行时已停止",
-      "runtimeStopFailed": "停止 PicoClaw 运行时失败",
+      "stopFailed": "无法发送停止请求",
+      "runtimeStarted": "ZeroClaw 运行时已启动",
+      "runtimeStartFailed": "启动 ZeroClaw 运行时失败",
+      "runtimeStopped": "ZeroClaw 运行时已停止",
+      "runtimeStopFailed": "停止 ZeroClaw 运行时失败",
       "controlSwitchedToMCP": "控制权已切换到外部 MCP 服务"
     },
     "connection": {
       "runtime": {
         "checking": "检查中",
-        "restoring": "正在恢复 PicoClaw",
+        "restoring": "正在恢复 ZeroClaw",
         "ready": "运行时已就绪",
         "stopped": "运行时未启动",
         "blockedByMCP": "外部 MCP 控制已启用",
         "readyBlockedByMCP": "运行时正在运行，但外部 MCP 当前控制设备输入。",
-        "readyWithoutControl": "运行时正在运行，请先授予 PicoClaw 设备控制权后再重新连接。",
+        "readyWithoutControl": "运行时正在运行，请先授予 ZeroClaw 设备控制权后再重新连接。",
         "unavailable": "运行时不可用",
         "configError": "配置错误"
       },
@@ -2639,8 +2763,8 @@
         "connected": "已连接",
         "disconnected": "未连接",
         "reconnect": "重新连接",
-        "reconnectDescription": "重新连接到正在运行的 PicoClaw 会话。",
-        "reconnectBlocked": "PicoClaw 需要先获得设备控制权才能重新连接。"
+        "reconnectDescription": "重新连接到正在运行的 ZeroClaw 会话。",
+        "reconnectBlocked": "ZeroClaw 需要先获得设备控制权才能重新连接。"
       },
       "run": {
         "idle": "空闲",
@@ -2653,13 +2777,44 @@
       "screenshot": "截图"
     },
     "overlay": {
-      "locked": "PicoClaw 正在控制设备，手动输入已暂停。"
+      "locked": "ZeroClaw 正在控制设备，手动输入已暂停。"
+    },
+    "confirm": {
+      "title": "ZeroClaw 请求执行此操作",
+      "once": "允许一次",
+      "chat": "在此聊天中允许",
+      "deny": "拒绝"
+    },
+    "tool": {
+      "screenshot": "正在截屏",
+      "screenText": "正在读取屏幕文字",
+      "actions": "正在控制远程计算机",
+      "generic": "正在使用 {{name}}",
+      "type": "正在输入 {{text}}",
+      "hotkey": "正在按下 {{keys}}",
+      "click": "正在单击",
+      "doubleClick": "正在双击",
+      "move": "正在移动鼠标",
+      "drag": "正在拖动",
+      "scroll": "正在滚动",
+      "wait": "正在等待",
+      "hostStatus": "正在检查主机状态",
+      "power": "正在操作电源按钮：{{action}}",
+      "wake": "正在发送 Wake-on-LAN",
+      "media": "正在使用虚拟硬盘",
+      "screenState": "正在检查屏幕显示的内容",
+      "waitScreen": "正在等待屏幕",
+      "hostSensors": "正在读取主机传感器",
+      "capture": "正在使用屏幕采集：{{action}}",
+      "serialSend": "正在向控制台输入",
+      "serialRead": "正在读取控制台",
+      "notify": "正在向你发送通知"
     },
     "control": {
-      "picoclaw": "设备控制：PicoClaw",
-      "picoclawDescription": "PicoClaw 可以写入键鼠，手动输入可能会被暂停。",
+      "picoclaw": "设备控制：ZeroClaw",
+      "picoclawDescription": "ZeroClaw 可以写入键鼠，手动输入可能会被暂停。",
       "mcp": "设备控制：外部 MCP",
-      "mcpDescription": "外部 MCP 可以写入设备，PicoClaw 不会接管键鼠。",
+      "mcpDescription": "外部 MCP 可以写入设备，ZeroClaw 不会接管键鼠。",
       "off": "设备控制：手动 / 不使用 AI",
       "offDescription": "AI 不会写入键鼠，手动控制保持可用。",
       "transitioning": "设备控制：正在切换",
@@ -2669,25 +2824,25 @@
       "releasing": "正在释放...",
       "switching": "正在切换...",
       "releasingLabel": "设备控制：正在释放",
-      "releasingDescription": "正在交还设备控制，PicoClaw 已停止当前写入。",
-      "granted": "已授予 PicoClaw 控制权",
+      "releasingDescription": "正在交还设备控制，ZeroClaw 已停止当前写入。",
+      "granted": "已授予 ZeroClaw 控制权",
       "released": "已交还设备控制权",
-      "grantFailed": "授予 PicoClaw 控制权失败",
-      "releaseFailed": "释放 PicoClaw 控制权失败",
-      "grantConfirmTitle": "将设备控制切换到 PicoClaw？",
+      "grantFailed": "授予 ZeroClaw 控制权失败",
+      "releaseFailed": "释放 ZeroClaw 控制权失败",
+      "grantConfirmTitle": "将设备控制切换到 ZeroClaw？",
       "grantConfirmDesc": "外部 MCP 的设备写入将被中断。"
     },
     "install": {
-      "install": "安装 PicoClaw",
-      "installing": "正在安装 PicoClaw",
-      "success": "PicoClaw 安装成功",
-      "failed": "PicoClaw 安装失败",
+      "install": "安装 ZeroClaw",
+      "installing": "正在安装 ZeroClaw",
+      "success": "ZeroClaw 安装成功",
+      "failed": "ZeroClaw 安装失败",
       "uninstalling": "正在卸载运行时...",
       "uninstalled": "运行时卸载成功。",
       "uninstallFailed": "卸载失败。",
-      "requiredTitle": "未安装 PicoClaw",
-      "requiredDescription": "在启动 PicoClaw 运行时之前，需要先下载安装 PicoClaw。",
-      "progressDescription": "正在下载并安装 PicoClaw。",
+      "requiredTitle": "未安装 ZeroClaw",
+      "requiredDescription": "在启动 ZeroClaw 运行时之前，需要先下载安装 ZeroClaw。",
+      "progressDescription": "正在下载并安装 ZeroClaw。",
       "stages": {
         "preparing": "准备中",
         "downloading": "下载中",
@@ -2701,23 +2856,24 @@
     },
     "model": {
       "requiredTitle": "需要配置模型",
-      "requiredDescription": "在使用 PicoClaw 聊天之前，请先配置 PicoClaw 模型。",
+      "requiredDescription": "在使用 ZeroClaw 聊天之前，请先配置 ZeroClaw 模型。",
       "docsTitle": "配置指南",
       "docsDesc": "支持的模型与协议",
       "menuLabel": "配置模型",
       "modelIdentifier": "模型标识",
       "modelIdentifierPlaceholder": "openai/gpt-5.4",
       "apiBase": "API Base URL",
-      "apiBasePlaceholder": "https://api.example.com/v1",
+      "apiBasePlaceholder": "可选，默认使用服务提供商的地址",
       "apiKey": "API Key",
       "apiKeyPlaceholder": "请输入模型 API Key",
       "apiKeyOptionalPlaceholder": "此本地服务商可不填",
+      "apiKeyKeepPlaceholder": "留空以保留当前密钥",
       "save": "保存模型配置",
       "saving": "正在保存模型配置",
       "saved": "模型配置已保存",
       "saveFailed": "保存模型配置失败",
-      "invalidNoKey": "模型标识和 API Base URL 不能为空",
-      "invalid": "模型标识、API Base URL 和 API Key 不能为空",
+      "invalidNoKey": "请输入模型标识（提供商/模型）。",
+      "invalid": "请输入模型标识（提供商/模型）和 API 密钥。",
       "hostTools": "NanoKVM 上的工具",
       "hostToolsHint": "在 NanoKVM 本身执行命令、写入文件和计划命令。KVM 工具（屏幕、键盘、鼠标）无需它们即可工作。",
       "hostToolsWarning": "智能体会读取主机屏幕。屏幕上显示的文本可能诱使它在 NanoKVM 上以 root 身份执行命令。仅对可信的主机和任务启用。",
@@ -2726,8 +2882,8 @@
     },
     "uninstall": {
       "menuLabel": "卸载",
-      "confirmTitle": "卸载 PicoClaw",
-      "confirmContent": "确定要卸载 PicoClaw 吗？这会删除可执行文件和所有配置文件。",
+      "confirmTitle": "卸载 ZeroClaw",
+      "confirmContent": "确定要卸载 ZeroClaw 吗？这会删除可执行文件和所有配置文件。",
       "confirmOk": "卸载",
       "confirmCancel": "取消"
     },
@@ -2735,7 +2891,7 @@
       "title": "历史会话",
       "loading": "正在加载历史会话...",
       "emptyTitle": "还没有历史会话",
-      "emptyDescription": "之前的 PicoClaw 会话会显示在这里。",
+      "emptyDescription": "之前的 ZeroClaw 会话会显示在这里。",
       "loadFailed": "加载会话历史失败",
       "deleteFailed": "删除会话失败",
       "deleteConfirmTitle": "删除会话",
@@ -2745,17 +2901,17 @@
       "messageCount_other": "{{count}} 条消息"
     },
     "config": {
-      "startRuntime": "启动 PicoClaw",
-      "stopRuntime": "停止 PicoClaw"
+      "startRuntime": "启动 ZeroClaw",
+      "stopRuntime": "停止 ZeroClaw"
     },
     "start": {
-      "enableConfirmTitle": "切换为 PicoClaw 控制？",
-      "enableConfirmDesc": "启动 PicoClaw 前会中断外部 MCP 的设备写入。",
-      "enableConfirmOk": "启动 PicoClaw",
+      "enableConfirmTitle": "切换为 ZeroClaw 控制？",
+      "enableConfirmDesc": "启动 ZeroClaw 前会中断外部 MCP 的设备写入。",
+      "enableConfirmOk": "启动 ZeroClaw",
       "enableConfirmCancel": "取消",
-      "title": "启动 PicoClaw",
-      "description": "启动运行时后即可开始使用 PicoClaw 助手。",
-      "switchFromMCP": "切换到 PicoClaw 并启动",
+      "title": "启动 ZeroClaw",
+      "description": "启动运行时后即可开始使用 ZeroClaw 助手。",
+      "switchFromMCP": "切换到 ZeroClaw 并启动",
       "takeoverAndStart": "接管并启动"
     }
   },

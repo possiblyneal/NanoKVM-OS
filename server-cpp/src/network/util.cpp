@@ -1,6 +1,7 @@
 // Go's standard library semantics the network family depends on (see util.hpp).
 #include "common/json_depth.hpp"
 
+#include "common/fs.hpp"
 #include "network/util.hpp"
 
 #include "common/gojson.hpp"
@@ -37,78 +38,9 @@ namespace nkos::network {
 
 namespace {
 
-// One UTF-8 rune at s[i]: the code point (0xFFFD for an invalid byte) and its length.
-std::pair<char32_t, std::size_t> decode_rune(std::string_view s, std::size_t i)
-{
-	unsigned char c = static_cast<unsigned char>(s[i]);
-	if (c < 0x80) return {c, 1};
-	int n = c >= 0xf0 && c <= 0xf4 ? 4 : c >= 0xe0 ? 3 : c >= 0xc2 && c < 0xe0 ? 2 : 0;
-	if (c >= 0xf5) n = 0;
-	if (n == 0 || i + n > s.size()) return {0xfffd, 1};
-	char32_t cp = n == 4 ? c & 7 : n == 3 ? c & 15 : c & 31;
-	for (int k = 1; k < n; k++) {
-		unsigned char cc = static_cast<unsigned char>(s[i + k]);
-		if ((cc & 0xc0) != 0x80) return {0xfffd, 1};
-		cp = (cp << 6) | (cc & 0x3f);
-	}
-	if ((n == 3 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) || (n == 4 && (cp < 0x10000 || cp > 0x10ffff)))
-		return {0xfffd, 1};
-	return {cp, static_cast<std::size_t>(n)};
-}
+using text::decode_rune;
 
 } // namespace
-
-bool is_space_rune(char32_t r)
-{
-	switch (r) {
-	case '\t': case '\n': case '\v': case '\f': case '\r': case ' ': case 0x85: case 0xa0: case 0x1680: case 0x2028:
-	case 0x2029: case 0x202f: case 0x205f: case 0x3000:
-		return true;
-	}
-	return r >= 0x2000 && r <= 0x200a;
-}
-
-std::vector<std::string> fields(std::string_view s)
-{
-	std::vector<std::string> out;
-	std::size_t start = std::string_view::npos;
-	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode_rune(s, i);
-		if (is_space_rune(r)) {
-			if (start != std::string_view::npos) out.emplace_back(s.substr(start, i - start));
-			start = std::string_view::npos;
-		} else if (start == std::string_view::npos) {
-			start = i;
-		}
-		i += n;
-	}
-	if (start != std::string_view::npos) out.emplace_back(s.substr(start));
-	return out;
-}
-
-std::string trim_space(std::string_view s)
-{
-	std::size_t a = 0;
-	while (a < s.size()) {
-		auto [r, n] = decode_rune(s, a);
-		if (!is_space_rune(r)) break;
-		a += n;
-	}
-	std::size_t b = s.size();
-	while (b > a) {
-		// The rune that ends at b.
-		std::size_t start = b - 1;
-		while (start > a && (static_cast<unsigned char>(s[start]) & 0xc0) == 0x80 && b - start < 4) start--;
-		auto [r, n] = decode_rune(s, start);
-		if (start + n != b) {
-			r = 0xfffd;
-			start = b - 1;
-		}
-		if (!is_space_rune(r)) break;
-		b = start;
-	}
-	return std::string(s.substr(a, b - a));
-}
 
 std::string trim_right(std::string_view s, std::string_view cutset)
 {
@@ -148,23 +80,6 @@ std::string join(const std::vector<std::string> &parts, std::string_view sep)
 	return out;
 }
 
-bool valid_utf8(std::string_view s)
-{
-	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode_rune(s, i);
-		if (r == 0xfffd && n == 1 && static_cast<unsigned char>(s[i]) >= 0x80) return false;
-		i += n;
-	}
-	return true;
-}
-
-std::size_t rune_count(std::string_view s)
-{
-	std::size_t count = 0;
-	for (std::size_t i = 0; i < s.size(); count++) i += decode_rune(s, i).second;
-	return count;
-}
-
 std::string hex_encode(std::string_view s)
 {
 	static const char digits[] = "0123456789abcdef";
@@ -175,56 +90,6 @@ std::string hex_encode(std::string_view s)
 		out += digits[c & 15];
 	}
 	return out;
-}
-
-std::string go_quote(std::string_view s)
-{
-	static const char digits[] = "0123456789abcdef";
-	std::string out = "\"";
-	auto printable = [](char32_t r) {
-		if (r < 0x20 || (r >= 0x7f && r < 0xa0)) return false;
-		if (r == 0xa0 || r == 0xad || r == 0x1680 || (r >= 0x2000 && r <= 0x200f) || (r >= 0x2028 && r <= 0x202f) ||
-		    (r >= 0x205f && r <= 0x2064) || r == 0x3000 || r == 0xfeff || (r >= 0xfff9 && r <= 0xfffb) || r == 0xfffe ||
-		    r == 0xffff || (r >= 0xe000 && r <= 0xf8ff) || r >= 0xf0000)
-			return false;
-		return true;
-	};
-	for (std::size_t i = 0; i < s.size();) {
-		auto [r, n] = decode_rune(s, i);
-		if (r == 0xfffd && n == 1 && static_cast<unsigned char>(s[i]) >= 0x80) {
-			unsigned char c = static_cast<unsigned char>(s[i]);
-			out += "\\x";
-			out += digits[c >> 4];
-			out += digits[c & 15];
-			i++;
-			continue;
-		}
-		i += n;
-		if (r == '"' || r == '\\') {
-			out += '\\';
-			out += static_cast<char>(r);
-			continue;
-		}
-		if (printable(r)) {
-			out.append(s.substr(i - n, n));
-			continue;
-		}
-		switch (r) {
-		case '\a': out += "\\a"; continue;
-		case '\b': out += "\\b"; continue;
-		case '\f': out += "\\f"; continue;
-		case '\n': out += "\\n"; continue;
-		case '\r': out += "\\r"; continue;
-		case '\t': out += "\\t"; continue;
-		case '\v': out += "\\v"; continue;
-		}
-		char buf[16];
-		if (r < ' ' || r == 0x7f) std::snprintf(buf, sizeof buf, "\\x%02x", static_cast<unsigned>(r));
-		else if (r < 0x10000) std::snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned>(r));
-		else std::snprintf(buf, sizeof buf, "\\U%08x", static_cast<unsigned>(r));
-		out += buf;
-	}
-	return out + "\"";
 }
 
 namespace {
@@ -347,48 +212,6 @@ Error make_error(std::string text) { return Error{0, std::move(text)}; }
 
 Error wrap(const std::string &prefix, const Error &err) { return Error{err.code, prefix + ": " + err.text}; }
 
-std::string errno_text(int code)
-{
-	switch (code) {
-	case EPERM: return "operation not permitted";
-	case ENOENT: return "no such file or directory";
-	case ESRCH: return "no such process";
-	case EINTR: return "interrupted system call";
-	case EIO: return "input/output error";
-	case ENXIO: return "no such device or address";
-	case E2BIG: return "argument list too long";
-	case ENOEXEC: return "exec format error";
-	case EBADF: return "bad file descriptor";
-	case EAGAIN: return "resource temporarily unavailable";
-	case ENOMEM: return "cannot allocate memory";
-	case EACCES: return "permission denied";
-	case EBUSY: return "device or resource busy";
-	case EEXIST: return "file exists";
-	case EXDEV: return "invalid cross-device link";
-	case ENODEV: return "no such device";
-	case ENOTDIR: return "not a directory";
-	case EISDIR: return "is a directory";
-	case EINVAL: return "invalid argument";
-	case ENFILE: return "too many open files in system";
-	case EMFILE: return "too many open files";
-	case ETXTBSY: return "text file busy";
-	case EFBIG: return "file too large";
-	case ENOSPC: return "no space left on device";
-	case EROFS: return "read-only file system";
-	case EMLINK: return "too many links";
-	case EPIPE: return "broken pipe";
-	case ENAMETOOLONG: return "file name too long";
-	case ENOTEMPTY: return "directory not empty";
-	case ELOOP: return "too many levels of symbolic links";
-	case ECONNREFUSED: return "connection refused";
-	case ETIMEDOUT: return "connection timed out";
-	case EDQUOT: return "disk quota exceeded";
-	case ENETUNREACH: return "network is unreachable";
-	case EADDRINUSE: return "address already in use";
-	}
-	return "errno " + std::to_string(code);
-}
-
 Error path_error(const char *op, const std::string &path, int code)
 {
 	return Error{code, std::string(op) + " " + path + ": " + errno_text(code)};
@@ -408,26 +231,11 @@ Error join_errors(const std::vector<Error> &errs)
 
 std::optional<std::string> read_file(const std::string &path, Error *err)
 {
-	int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		if (err) *err = path_error("open", path, errno);
-		return std::nullopt;
-	}
 	std::string data;
-	char buf[8192];
-	for (;;) {
-		ssize_t n = ::read(fd, buf, sizeof buf);
-		if (n < 0) {
-			if (errno == EINTR) continue;
-			if (err) *err = path_error("read", path, errno);
-			::close(fd);
-			return std::nullopt;
-		}
-		if (n == 0) break;
-		data.append(buf, static_cast<std::size_t>(n));
-	}
-	::close(fd);
-	if (err) *err = {};
+	const char *op = nullptr;
+	int e = fs::read_file(path, data, &op);
+	if (err) *err = e ? path_error(op, path, e) : Error{};
+	if (e) return std::nullopt;
 	return data;
 }
 
@@ -538,25 +346,9 @@ Error mkdir(const std::string &path, unsigned mode)
 
 Error mkdir_all(const std::string &path, unsigned mode)
 {
-	struct stat st{};
-	if (::stat(path.c_str(), &st) == 0) {
-		if (S_ISDIR(st.st_mode)) return {};
-		return path_error("mkdir", path, ENOTDIR);
-	}
-	std::size_t end = path.size();
-	while (end > 0 && path[end - 1] == '/') end--;
-	std::size_t slash = path.rfind('/', end ? end - 1 : 0);
-	if (end > 0 && slash != std::string::npos && slash > 0) {
-		std::string parent = path.substr(0, slash);
-		while (parent.size() > 1 && parent.back() == '/') parent.pop_back();
-		if (auto err = mkdir_all(parent, mode)) return err;
-	}
-	if (::mkdir(path.c_str(), mode) != 0) {
-		int e = errno;
-		if (::lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return {};
-		return path_error("mkdir", path, e);
-	}
-	return {};
+	int e = 0;
+	auto text = fs::mkdir_all(path, mode, &e);
+	return text.empty() ? Error{} : Error{e, std::move(text)};
 }
 
 Error chmod_path(const std::string &path, unsigned mode)
@@ -1291,7 +1083,7 @@ RunResult run(const std::vector<std::string> &argv, const RunOptions &options)
 		if (r.exit_code != 0) r.error = "exit status " + std::to_string(r.exit_code);
 	} else if (WIFSIGNALED(status)) {
 		int sig = WTERMSIG(status);
-		r.error = std::string("signal: ") + (sig == SIGKILL ? "killed" : sig == SIGTERM ? "terminated" : ::strsignal(sig));
+		r.error = "signal: " + oserr::signal_text(sig);
 	}
 	if (killed && r.error.empty()) r.error = "signal: killed";
 	if (delay_expired && r.error.empty()) r.error = "exec: WaitDelay expired before I/O complete";
