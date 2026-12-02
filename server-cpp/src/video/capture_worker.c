@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <pthread.h>
 #include <poll.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <sys/eventfd.h>
 
 #define MAX_ACCESS_UNIT (64u << 20)
@@ -17,6 +20,7 @@ struct nk_capture_worker {
     int stopping, running, paused, in_flight, fps_changed;
     nk_capture_params params;
     int64_t period, deadline;
+    int64_t diagnostic_start;
     /* Capture thread only. */
     int produce, failed;
     nk_capture_slot *filling;
@@ -93,6 +97,9 @@ static void read_access_unit(nk_capture_worker *w, nk_capture_slot *s, const nk_
 static void *capture_main(void *arg) {
     nk_capture_worker *w = arg;
     nk_capture_shared *sh = &w->shared;
+    unsigned diagnostic_reads = 0;
+    int diagnostic_reported = 0, first_result = 0;
+    int64_t first_read = 0, first_duration = 0, native_total = 0;
     pthread_mutex_lock(&w->lock);
     while (!w->stopping) {
         nk_capture_slot *slot = &sh->slot[w->produce];
@@ -130,10 +137,25 @@ static void *capture_main(void *arg) {
             w->deadline = nk_capture_advance(w->deadline, now, w->period);
         }
         nk_capture_params params = w->params;
+        int64_t start = w->diagnostic_start;
         w->in_flight = 1;
         pthread_mutex_unlock(&w->lock);
 
+        int64_t before = diagnostic_reported ? 0 : monotonic_ns();
         read_access_unit(w, slot, &params);
+        int report = 0;
+        int64_t after = 0;
+        if (!diagnostic_reported) {
+            after = monotonic_ns();
+            native_total += after - before;
+            if (diagnostic_reads++ == 0) {
+                first_read = before;
+                first_duration = after - before;
+                first_result = slot->result;
+            }
+            report = slot->result == IMG_VIDEO_TYPE_KEY && slot->size && slot->size == slot->total;
+            diagnostic_reported = report;
+        }
         __atomic_store_n(&slot->state, NK_SLOT_READY, __ATOMIC_SEQ_CST);
         w->produce ^= 1;
         __atomic_fetch_add(&sh->reads, 1, __ATOMIC_RELAXED);
@@ -146,6 +168,18 @@ static void *capture_main(void *arg) {
         pthread_mutex_lock(&w->lock);
         w->in_flight = 0;
         pthread_cond_broadcast(&w->idle);
+        if (report) {
+            pthread_mutex_unlock(&w->lock);
+            int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+            if (fd >= 0) {
+                dprintf(fd, "<0>nkos: capture worker fps=%u reads=%u first_result=%d wait_us=%" PRId64
+                            " first_us=%" PRId64 " native_us=%" PRId64 " key_us=%" PRId64 "\n",
+                        (unsigned)params.fps, diagnostic_reads, first_result, (first_read - start) / 1000,
+                        first_duration / 1000, native_total / 1000, (after - start) / 1000);
+                close(fd);
+            }
+            pthread_mutex_lock(&w->lock);
+        }
     }
     pthread_mutex_unlock(&w->lock);
     return NULL;
@@ -183,6 +217,7 @@ void nk_capture_start(nk_capture_worker *w, const nk_capture_params *params) {
     pthread_mutex_lock(&w->lock);
     w->params = *params;
     w->period = period_ns(params->fps);
+    if (!w->diagnostic_start) w->diagnostic_start = monotonic_ns();
     w->deadline = monotonic_ns() + w->period;
     w->fps_changed = 0;
     w->running = 1;
