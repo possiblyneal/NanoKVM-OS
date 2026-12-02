@@ -566,6 +566,8 @@ struct RegisteredHandler : http::WsHandler {
 	void received(http::WebSocket &ws, std::string_view data, bool binary) override { inner->received(ws, data, binary); }
 	std::optional<http::Message> next(http::WebSocket &ws) override { return inner->next(ws); }
 	bool ready(http::WebSocket &ws) override { return inner->ready(ws); }
+	void written(http::WebSocket &ws, bool buffered) override { inner->written(ws, buffered); }
+	void drained(http::WebSocket &ws) override { inner->drained(ws); }
 	void closed(http::WebSocket &ws) override
 	{
 		open_sessions.erase(id);

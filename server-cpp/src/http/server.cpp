@@ -3,6 +3,7 @@
 #include "common/log.hpp"
 #include "common/loop.hpp"
 #include "http/websocket.hpp"
+#include "common/nkos_stamp.hpp"
 
 #include <libwebsockets.h>
 #include <openssl/err.h>
@@ -140,6 +141,7 @@ void drop_upgrade(Pss *pss)
 
 int write_ws(lws *wsi, WebSocket &ws)
 {
+	ws.handler_->drained(ws);
 	// Messages queued before close() still go out first (the probe's instance message); the handler is not asked.
 	if (ws.closing_ && ws.queue_.empty()) {
 		lws_close_reason(wsi, static_cast<lws_close_status>(ws.close_code_),
@@ -157,16 +159,19 @@ int write_ws(lws *wsi, WebSocket &ws)
 		return 0;
 	}
 	std::optional<Message> m;
+	bool from_handler = false;
 	if (!ws.queue_.empty()) {
 		m = std::move(ws.queue_.front());
 		ws.queue_.pop_front();
 	} else {
 		m = ws.handler_->next(ws);
+		from_handler = true;
 		if (ws.closing_) return write_ws(wsi, ws);
 	}
 	if (!m) return 0;
 	if (lws_write(wsi, m->storage->data() + m->offset, m->size, m->binary ? LWS_WRITE_BINARY : LWS_WRITE_TEXT) < 0)
 		return -1;
+	if (from_handler) ws.handler_->written(ws, lws_partial_buffered(wsi) != 0);
 	if (!ws.queue_.empty() || ws.closing_ || ws.ping_due_ || ws.handler_->ready(ws)) lws_callback_on_writable(wsi);
 	return 0;
 }
@@ -1073,6 +1078,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 		return 1;
 	}
 	loop::attach(context);
+	nkos::stamp::lap("lws_context");
 	std::signal(SIGTERM, on_signal);
 	std::signal(SIGINT, on_signal);
 	std::signal(SIGPIPE, SIG_IGN);
@@ -1113,6 +1119,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 			return 1;
 		}
 		log::info("HTTPS listening on port {}", config.port.https);
+		nkos::stamp::lap("https_vhost");
 	}
 	lws_context_creation_info h{};
 	h.vhost_name = "http";
@@ -1143,6 +1150,7 @@ int run(const config::Config &config, const Router &router, std::function<void()
 		}
 	}
 
+	nkos::stamp::lap("http_vhost");
 	if (on_ready) on_ready();
 	while (!stopping)
 		if (lws_service(context, 0) < 0) break;

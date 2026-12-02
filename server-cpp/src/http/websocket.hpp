@@ -43,6 +43,10 @@ struct WsHandler {
 	virtual bool ready(WebSocket &) { return true; }
 	// The connection is gone; the WebSocket must not be used after this returns.
 	virtual void closed(WebSocket &) {}
+	// Boot-lab instrumentation: a message from next() went to lws (buffered: lws still holds part of it), and lws
+	// holds nothing unsent (the start of each writable callback).
+	virtual void written(WebSocket &, bool /*buffered*/) {}
+	virtual void drained(WebSocket &) {}
 };
 
 class WebSocket {
